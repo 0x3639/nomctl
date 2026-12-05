@@ -168,6 +168,29 @@ is removed. Wait for the final result before closing the terminal.
 
 Both source builds and signed releases use this same protected restore-point transaction. Before either upgrade, choose **Indefinite** (the default) or **1–30 days**. Days only mark eligibility for manual UI pruning; no restore point is deleted automatically. The CLI flag is `--restore-point-keep 7` or `--restore-point-keep indefinite`, with `NOMCTL_RESTORE_POINT_KEEP_DAYS=0` meaning indefinite. Space checks include the uncompressed copy, archive and saved binary before the service is stopped.
 
+### `go-zenon-v1` (Early Beta) upgrades and switching
+
+Run `sudo nomctl` and choose **Install & upgrade › Upgrade or switch to go-zenon-v1 (early beta)**, or run:
+
+```bash
+sudo nomctl upgrade-node --v1-beta                          # release picker
+sudo nomctl upgrade-node --v1-beta --version v0.1.0-rc1     # exact tag
+sudo nomctl upgrade-node --v1-beta --yes                    # same-engine v1 -> v1 upgrade
+sudo nomctl upgrade-node --v1-beta --resync --yes           # switch go-zenon -> go-zenon-v1
+```
+
+Releases are fetched from [`0x3639/go-zenon-v1`](https://github.com/0x3639/go-zenon-v1) (overridable with `NOMCTL_V1_RELEASE_REPO`), including prereleases, newest first. Every release archive is verified against `SHA256CHECKSUMS.txt` and GitHub's `sha256:` asset digest; whenever `SHA256CHECKSUMS.txt.asc` is present, pinned GnuPG verification against `0x3639.gpg` is automatically enforced.
+
+- **Switching from `go-zenon` (`goleveldb`) to `go-zenon-v1` (Pebble v2)**:
+  1. Verifies the downloaded binary before stopping the running node.
+  2. Creates the required **protected restore point** containing your old `go-zenon` binary and synced `goleveldb` chain data.
+  3. While stopped, wipes `network`, `nom`, `consensus`, `cache`, and `log` while preserving `wallet/` and `config.json`.
+  4. Installs `go-zenon-v1`, starts the service to sync from genesis, finishes compressing the restore point, and observes cold-sync startup for up to 90 seconds.
+  5. **Pillar warning**: an in-place switch on a producing Pillar will miss momentums during the entire resync. For production Pillars, test on a fresh server first and keep verified cold wallet backups.
+  6. **One-step rollback**: run `sudo nomctl restore point <RESTORE_POINT_ID>` (restoring both binary and data together) to return immediately to your previous synced `go-zenon` node with zero resync.
+- **Upgrading an existing `go-zenon-v1` node** (e.g. `v0.1.0-rc1` → `v0.1.0-rc2` → `v0.1.0`):
+  - Both current data and target binary use Pebble v2, so chain data is preserved without resyncing (and `--resync` is not needed).
+
 ### Downgrading with matching data
 
 For restore points created by v0.15.0 or later, choose **Backups & recovery → Restore from restore point**, or run `sudo nomctl restore point RESTORE_POINT_ID`. This restores the saved binary and its matching chain data together before starting the node. Subsequent upgrades cannot overwrite the binary stored in a restore point. See [restore-point management](/guide/backups#protected-restore-points) for retention and manual cleanup.

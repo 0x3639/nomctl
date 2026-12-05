@@ -20,6 +20,7 @@ Settings come from `NOMCTL_*` environment variables; command-line flags override
 | `NOMCTL_GO_VERSION` | `1.23.0` | Go toolchain version used to build the node |
 | `NOMCTL_PILLAR_NAME` | unset | Pillar shown by `status`/`top` when alerts are not set up (the alerts config takes precedence) |
 | `NOMCTL_REPO` | `0x3639/nomctl` | GitHub repository `nomctl upgrade` downloads releases from |
+| `NOMCTL_V1_RELEASE_REPO` | `0x3639/go-zenon-v1` | GitHub repository `go-zenon-v1` beta releases are downloaded from |
 | `NOMCTL_GITHUB_TOKEN` | unset | Optional GitHub token with Contents read access to `zenon-network/go-zenon-releases`; required while private, redacted from logs |
 | `NOMCTL_UPDATE_CHECK` | `true` | Check GitHub for newer nomctl and go-zenon in `status`/`top`, heartbeats, and `update_available` (cached 1 h; add a systemd drop-in and reload/restart `nomctl-alerts.service` to disable it on the daemon) |
 | `NOMCTL_BOOTSTRAP_URL` | the snapshot published for this release | Snapshot `.zip` for [`nomctl bootstrap`](/guide/bootstrap); a `.hash` sidecar must sit next to it |

@@ -8,45 +8,139 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"syscall"
+	"time"
 
 	"github.com/0x3639/nomctl/internal/backup"
 	"github.com/0x3639/nomctl/internal/config"
 	"github.com/0x3639/nomctl/internal/fsx"
 	"github.com/0x3639/nomctl/internal/health"
 	"github.com/0x3639/nomctl/internal/logx"
+	"github.com/0x3639/nomctl/internal/nodeconfig"
+	"github.com/0x3639/nomctl/internal/resync"
 	"github.com/0x3639/nomctl/internal/service"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
-var observeHealth = health.Observe
-var checkHealth = health.Check
+// ResyncHealthWindow gives a freshly wiped node starting from genesis extra
+// time to discover seeders, connect peers, and begin syncing.
+const ResyncHealthWindow = 90 * time.Second
+
+// Sentinel errors returned before any destructive mutation occurs.
+var (
+	ErrResyncRequired   = errors.New("storage engine switch requires a complete resync")
+	ErrAlreadyInstalled = errors.New("node is already installed")
+)
+
+// Options tunes an in-place node upgrade or cross-validator switch.
+type Options struct {
+	// AllowResync explicitly approves wiping incompatible chain data (network,
+	// nom, consensus, cache, log) after capturing the mandatory restore point.
+	// Wallet and config.json are always preserved.
+	AllowResync bool
+}
+
+// UpgradePlan summarizes what an upgrade will do before stopping the node.
+type UpgradePlan struct {
+	InstalledValidator validator.Kind
+	InstalledEngine    validator.Engine
+	DataEngine         validator.Engine
+	HasChainData       bool
+	TargetValidator    validator.Kind
+	TargetEngine       validator.Engine
+	NeedsResync        bool
+	HasProducer        bool
+	ProducerAddress    string
+}
+
+var (
+	observeHealth         = health.Observe
+	checkHealth           = health.Check
+	detectInstalledBinary = func(path string) (validator.Kind, validator.Engine) {
+		_, _, kind, engine := backup.BinaryIdentity(path)
+		return kind, engine
+	}
+	detectCandidateBinary = validator.DetectBinary
+)
+
+// PlanUpgrade inspects the current node installation and data directory to
+// report whether upgrading to target requires wiping chain data and resyncing,
+// and whether a Pillar producer is configured.
+func PlanUpgrade(cfg config.Config, target validator.Kind) UpgradePlan {
+	instKind, instEngine := detectInstalledBinary(cfg.BinaryPath())
+	dataEngine, hasChainData := validator.DetectDataDir(cfg.ZnnDir)
+	currentEngine := dataEngine
+	if currentEngine == validator.EngineUnknown {
+		currentEngine = instEngine
+	}
+	plan := UpgradePlan{
+		InstalledValidator: instKind,
+		InstalledEngine:    instEngine,
+		DataEngine:         dataEngine,
+		HasChainData:       hasChainData,
+		TargetValidator:    target,
+		TargetEngine:       target.Engine(),
+		NeedsResync:        validator.UpgradeNeedsResync(currentEngine, target.Engine(), hasChainData),
+	}
+	if doc, err := nodeconfig.Load(filepath.Join(cfg.ZnnDir, "config.json")); err == nil {
+		if v, ok, err := doc.Get("Producer.Address"); err == nil && ok {
+			if addr, ok := v.(string); ok && addr != "" {
+				plan.HasProducer = true
+				plan.ProducerAddress = addr
+			}
+		}
+	}
+	return plan
+}
 
 // Run downloads and verifies before stopping the service. The caller must hold
 // the same lock used by backup/restore/deploy until this operation returns.
 func Run(ctx context.Context, cfg config.Config, client *Client, release Release) error {
+	return RunWithOptions(ctx, cfg, client, release, Options{})
+}
+
+// RunWithOptions downloads and verifies release before stopping the service,
+// enforcing storage-engine compatibility and resync approval before downtime.
+func RunWithOptions(ctx context.Context, cfg config.Config, client *Client, release Release, opts Options) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	if _, err := archiveName(runtime.GOOS, runtime.GOARCH); err != nil {
+	if _, err := archiveName(hostGOOS, hostGOARCH); err != nil {
 		return err
 	}
 	if err := checkInstalled(cfg); err != nil {
 		return err
+	}
+	// Fail fast before downloading if the release target clearly requires
+	// resync approval that the caller did not grant.
+	if plan := PlanUpgrade(cfg, client.spec.Validator); plan.NeedsResync && !opts.AllowResync {
+		return resyncRequiredError(plan.currentEngine(), plan.TargetEngine)
 	}
 	dir, err := os.MkdirTemp("", "nomctl-node-upgrade-")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	binary, err := client.Fetch(ctx, release, dir, runtime.GOOS, runtime.GOARCH)
+	binary, err := client.Fetch(ctx, release, dir, hostGOOS, hostGOARCH)
 	if err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return installPrepared(cfg, binary, release.Tag)
+	return installPreparedWithOptions(cfg, binary, release.Tag, client.spec.Validator, opts)
+}
+
+func (p UpgradePlan) currentEngine() validator.Engine {
+	if p.DataEngine != validator.EngineUnknown {
+		return p.DataEngine
+	}
+	return p.InstalledEngine
+}
+
+func resyncRequiredError(currentEngine, targetEngine validator.Engine) error {
+	return fmt.Errorf("%w: existing chain data (%s) is incompatible with target (%s); re-run with --resync to capture a protected restore point, wipe chain data (keeping wallet and config.json), and resync from genesis",
+		ErrResyncRequired, currentEngine, targetEngine)
 }
 
 func checkInstalled(cfg config.Config) error {
@@ -68,6 +162,25 @@ func checkInstalled(cfg config.Config) error {
 }
 
 func installPrepared(cfg config.Config, binary, tag string) error {
+	return installPreparedWithOptions(cfg, binary, tag, validator.KindUnknown, Options{})
+}
+
+func installPreparedWithOptions(cfg config.Config, binary, tag string, targetKind validator.Kind, opts Options) error {
+	_, installedEngine := detectInstalledBinary(cfg.BinaryPath())
+	dataEngine, hasChainData := validator.DetectDataDir(cfg.ZnnDir)
+	currentEngine := dataEngine
+	if currentEngine == validator.EngineUnknown {
+		currentEngine = installedEngine
+	}
+	_, targetEngine := detectCandidateBinary(binary)
+	if targetEngine == validator.EngineUnknown {
+		targetEngine = targetKind.Engine()
+	}
+	needsResync := validator.UpgradeNeedsResync(currentEngine, targetEngine, hasChainData)
+	if !validator.UpgradeAllowed(needsResync, opts.AllowResync, true) {
+		return resyncRequiredError(currentEngine, targetEngine)
+	}
+
 	finishSignals := protectTransaction()
 	defer finishSignals()
 	before := observeHealth(context.Background(), cfg)
@@ -79,6 +192,10 @@ func installPrepared(cfg config.Config, binary, tag string) error {
 	snapshot, err := backup.PrepareRestorePoint(cfg, "Before upgrade to "+tag)
 	if err != nil {
 		return err
+	}
+	if !validator.UpgradeAllowed(needsResync, opts.AllowResync, snapshot != nil) {
+		_ = snapshot.Discard()
+		return resyncRequiredError(currentEngine, targetEngine)
 	}
 	// Stage both binaries on the target filesystem before stopping the service.
 	staged, err := stageCopy(binary, cfg.BinaryPath())
@@ -127,11 +244,28 @@ func installPrepared(cfg config.Config, binary, tag string) error {
 		return errors.Join(operationErr, backupErr)
 	}
 	recoveryID := filepath.Base(filepath.Dir(snapshot.Path()))
+
+	if needsResync {
+		slog.Info(fmt.Sprintf("Wiping incompatible %s chain data before switching to %s (wallet and config.json are preserved)...", currentEngine, targetEngine))
+		if _, err := resync.Wipe(cfg.ZnnDir); err != nil {
+			cause := finish(fmt.Errorf("wipe incompatible chain data: %w", err))
+			return &health.Failure{RecoveryID: recoveryID, Cause: cause, Report: health.Report{Outcome: "failed", Before: before}}
+		}
+	}
+
 	slog.Info("Installing the prepared node binary at " + cfg.BinaryPath() + " (keeping .previous)...")
 	if err := os.Rename(previous, cfg.BinaryPath()+".previous"); err != nil {
+		if needsResync {
+			cause := finish(fmt.Errorf("save previous binary after chain wipe: %w", err))
+			return &health.Failure{RecoveryID: recoveryID, Cause: cause, Report: health.Report{Outcome: "failed", Before: before}}
+		}
 		return finish(recoverOriginal(fmt.Errorf("save previous binary: %w", err)))
 	}
 	if err := os.Rename(staged, cfg.BinaryPath()); err != nil {
+		if needsResync {
+			cause := finish(fmt.Errorf("install node binary after chain wipe: %w", err))
+			return &health.Failure{RecoveryID: recoveryID, Cause: cause, Report: health.Report{Outcome: "failed", Before: before}}
+		}
 		return finish(recoverOriginal(fmt.Errorf("install node binary: %w", err)))
 	}
 	slog.Info("Starting " + cfg.ServiceName + " with release " + tag + "...")
@@ -160,12 +294,21 @@ func installPrepared(cfg config.Config, binary, tag string) error {
 	if st != service.Active {
 		return &health.Failure{RecoveryID: recoveryID, Report: health.Report{Outcome: "failed", Before: before, Reasons: []string{fmt.Sprintf("upgraded service is %s", st)}}}
 	}
-	report, err := checkHealth(context.Background(), cfg, before, expected, health.DefaultWindow)
+	window := health.DefaultWindow
+	if needsResync {
+		window = ResyncHealthWindow
+		slog.Info(fmt.Sprintf("Observing fresh genesis sync for up to %s; full resync continues in the background...", window))
+	}
+	report, err := checkHealth(context.Background(), cfg, before, expected, window)
 	health.Write(os.Stderr, report)
 	if err != nil {
 		return &health.Failure{Report: report, RecoveryID: recoveryID, Cause: err}
 	}
-	logx.Success(fmt.Sprintf("Node upgraded to %s; health is %s and restore point is complete", tag, report.Outcome))
+	if needsResync {
+		logx.Success(fmt.Sprintf("Node switched to %s (%s); syncing from genesis (health: %s). Restore point %s preserves the previous node and chain data.", tag, targetEngine, report.Outcome, recoveryID))
+	} else {
+		logx.Success(fmt.Sprintf("Node upgraded to %s; health is %s and restore point is complete", tag, report.Outcome))
+	}
 	return nil
 }
 

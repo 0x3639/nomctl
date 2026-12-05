@@ -61,6 +61,7 @@ def resync_path(p: Path) -> Bool:
     case Nom{}: True{}
     case Network{}: True{}
     case Consensus{}: True{}
+    case Cache{}: True{}
     case Log{}: True{}
     case _: False{}
 
@@ -226,3 +227,37 @@ def orchestrator_sync_path(p: OrchPath) -> Bool:
     case OrchEvents{}: True{}
     case OrchQueues{}: True{}
     case _: False{}
+
+
+type Engine is Data:
+  LevelDB{}
+  Pebble{}
+  UnknownEngine{}
+
+def data_compatible(binary_engine: Engine, data_engine: Engine) -> Bool:
+  match binary_engine data_engine:
+    case LevelDB{} LevelDB{}: True{}
+    case Pebble{} Pebble{}: True{}
+    case _ _: False{}
+
+def data_only_allowed(binary_engine: Engine, data_engine: Engine) -> Bool:
+  match binary_engine data_engine:
+    case Pebble{} Pebble{}: True{}
+    case Pebble{} _: False{}
+    case LevelDB{} Pebble{}: False{}
+    case LevelDB{} _: True{}
+    case UnknownEngine{} _: True{}
+
+def upgrade_needs_resync(current_engine: Engine, target_engine: Engine, has_data: Bool) -> Bool:
+  match current_engine target_engine has_data:
+    case _ _ False{}: False{}
+    case LevelDB{} LevelDB{} True{}: False{}
+    case Pebble{} Pebble{} True{}: False{}
+    case _ Pebble{} True{}: True{}
+    case Pebble{} LevelDB{} True{}: True{}
+    case _ _ True{}: False{}
+
+def upgrade_allowed(needs_resync: Bool, resync_approved: Bool, restore_point_ready: Bool) -> Bool:
+  match needs_resync:
+    case False{}: restore_point_ready
+    case True{}: restore_point_ready && resync_approved

@@ -1,8 +1,8 @@
 # Bend contracts for nomctl
 
-The root `LAWS.bend` contains 78 laws, with proofs in `PROOF.bend` and an
+The root `LAWS.bend` contains 87 laws, with proofs in `PROOF.bend` and an
 executable specification in `test/bend/model.bend`. The coverage inventory maps
-39 areas across the entire maintained repository to laws and executable checks:
+40 areas across the entire maintained repository to laws and executable checks:
 all Go packages, the separate schedule-proof experiment, website, deployment,
 installer, documentation and verification tooling.
 
@@ -95,8 +95,9 @@ those images without recording the alternatives.
 | Alert validation | 384 | `alertproto.ValidAlert`: known/event/unknown names, state/severity combinations and six text-length boundaries |
 | Configuration | 24 | `nodeconfig.Effective`: absent/present settings, values and defaults |
 | Orchestrator sync scope | 7 | `orchestrator.IsSyncDir`: `events`/`queues` included; `config.json`, `tss`, `producer`, `unwrap-pool-votes`, other excluded |
+| Storage & engine switch policy | 44 | `validator.DataCompatible`, `DataOnlyAllowed`, `UpgradeNeedsResync`, `UpgradeAllowed` across LevelDB/Pebble/unknown and approval gates |
 
-These 1,702 comparisons are bounded executable evidence. The alert adapter
+These 1,746 comparisons are bounded executable evidence. The alert adapter
 classifies actual names, states and lengths into the model's categories; it does
 not prove every alert rule or all possible strings. Naturals in the retention
 model are unbounded; tested Go values are small integers. Negative retention
@@ -148,6 +149,7 @@ below is a readable index; review the named laws and tests when changing an area
 | `tui` | Revalidate destructive selections, hold operation locks and preserve errors/recovery context. |
 | `ui` | Execute each requested action once and return its failure to the caller. |
 | `update` | Verify fetched releases and atomically replace with rollback; never reuse another writer temporary file. |
+| `validator` | Identify go-zenon vs go-zenon-v1 binaries and goleveldb vs Pebble v2 storage; reject incompatible data-only restores and unapproved cross-engine switches. |
 | `walletbackup` | Encrypt wallet material; verify identity before replacement; retain original existence and recovery files on failure. |
 | `commands` | Flag precedence, root authorization, diagnostic access and lock boundaries remain consistent between CLI and menu. |
 | `relay-entrypoint` | Relay entrypoint builds with its authenticated and isolated server. |

@@ -155,3 +155,38 @@ esac
 		})
 	}
 }
+
+func TestGoZenonV1SourceDefaultsAndEngineGuard(t *testing.T) {
+	cfg := config.Default()
+	if got := GoVersionForRepo(cfg, "https://github.com/0x3639/go-zenon-v1.git"); got != config.DefaultV1GoVersion {
+		t.Fatalf("GoVersionForRepo(v1) = %q, want %q", got, config.DefaultV1GoVersion)
+	}
+	if got := GoVersionForRepo(cfg, OfficialRepoURL); got != config.DefaultGoVersion {
+		t.Fatalf("GoVersionForRepo(legacy) = %q, want %q", got, config.DefaultGoVersion)
+	}
+	custom := cfg
+	custom.GoVersion = "1.26.2"
+	if got := GoVersionForRepo(custom, "https://github.com/0x3639/go-zenon-v1.git"); got != "1.26.2" {
+		t.Fatalf("explicit GoVersion overridden: %q", got)
+	}
+	if got := DefaultBranchForRepo(cfg, "https://github.com/0x3639/go-zenon-v1.git"); got != "main" {
+		t.Fatalf("DefaultBranchForRepo(v1) = %q, want main", got)
+	}
+	branches := ParseBranches("abc\trefs/heads/zeta\ndef\trefs/heads/main\nghi\trefs/heads/alpha\n")
+	if !reflect.DeepEqual(branches, []string{"main", "alpha", "zeta"}) {
+		t.Fatalf("ParseBranches(main) = %v", branches)
+	}
+
+	// Incompatible goleveldb chain data blocks `deploy` for go-zenon-v1 before touching host.
+	cfg.ZnnDir = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cfg.ZnnDir, "nom"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg.ZnnDir, "nom", "CURRENT"), []byte("MANIFEST"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := Run(cfg, "https://github.com/0x3639/go-zenon-v1.git", "")
+	if err == nil || !strings.Contains(err.Error(), "incompatible") {
+		t.Fatalf("expected incompatible storage error, got %v", err)
+	}
+}

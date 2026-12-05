@@ -41,6 +41,12 @@ func TestNodeUpgradeFlags(t *testing.T) {
 		{"signed picker", []string{"--signed"}, true, false},
 		{"signed version", []string{"--signed", "--version", "v1"}, true, false},
 		{"unattended signed", []string{"--signed", "--yes"}, true, false},
+		{"v1 beta picker", []string{"--v1-beta"}, false, false},
+		{"v1 beta version", []string{"--v1-beta", "--version", "v0.1.0-rc1"}, false, false},
+		{"v1 beta with resync", []string{"--v1-beta", "--resync", "--yes"}, false, false},
+		{"signed and v1 beta conflict", []string{"--signed", "--v1-beta"}, true, true},
+		{"v1 beta with repo conflict", []string{"--v1-beta", "--repo", "https://example.invalid/chosen.git"}, false, true},
+		{"v1 beta with branch conflict", []string{"--v1-beta", "--branch", "main"}, false, true},
 		{"version requires signed", []string{"--version", "v1"}, false, true},
 		{"empty version requires signed", []string{"--version", ""}, false, true},
 		{"signed disabled with version", []string{"--signed=false", "--version", "v1"}, false, true},
@@ -98,4 +104,70 @@ func TestBackupScheduleCommand(t *testing.T) {
 			t.Errorf("missing %s", flag)
 		}
 	}
+}
+
+func TestDeployAndPillarV1BetaFlags(t *testing.T) {
+	oldCfg := cfg
+	t.Cleanup(func() { cfg = oldCfg })
+
+	reset := func(flags *pflag.FlagSet) {
+		flags.VisitAll(func(f *pflag.Flag) {
+			if err := f.Value.Set(f.DefValue); err != nil {
+				t.Fatal(err)
+			}
+			f.Changed = false
+		})
+		cfg = config.Default()
+	}
+
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		wantErr bool
+	}{
+		{"source default", nil, false},
+		{"v1 beta release", []string{"--v1-beta"}, false},
+		{"v1 beta version and yes", []string{"--v1-beta", "--version", "v0.1.0-rc1", "--yes"}, false},
+		{"v1 beta with resync", []string{"--v1-beta", "--resync", "--yes"}, false},
+		{"version requires v1 beta", []string{"--version", "v0.1.0-rc1"}, true},
+		{"resync requires v1 beta", []string{"--resync"}, true},
+		{"v1 beta rejects repo", []string{"--v1-beta", "--repo", "https://github.com/0x3639/go-zenon-v1.git"}, true},
+		{"v1 beta rejects branch", []string{"--v1-beta", "--branch", "main"}, true},
+		{"empty version rejected", []string{"--v1-beta", "--version", " "}, true},
+	} {
+		t.Run("deploy/"+tc.name, func(t *testing.T) {
+			reset(deployCmd.Flags())
+			if err := deployCmd.Flags().Parse(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			if err := applyDeployFlags(deployCmd); (err != nil) != tc.wantErr {
+				t.Fatalf("applyDeployFlags(%v) = %v, wantErr=%v", tc.args, err, tc.wantErr)
+			}
+		})
+	}
+	reset(deployCmd.Flags())
+
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		wantErr bool
+	}{
+		{"stable default", nil, false},
+		{"v1 beta opt-in", []string{"--v1-beta", "--version", "v0.1.0-rc1", "--yes"}, false},
+		{"v1 beta with resync", []string{"--v1-beta", "--resync", "--yes"}, false},
+		{"version requires v1 beta", []string{"--version", "v0.1.0-rc1"}, true},
+		{"resync requires v1 beta", []string{"--resync"}, true},
+		{"empty version rejected", []string{"--v1-beta", "--version", ""}, true},
+	} {
+		t.Run("pillar-deploy/"+tc.name, func(t *testing.T) {
+			reset(pillarDeployCmd.Flags())
+			if err := pillarDeployCmd.Flags().Parse(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			if err := applyPillarDeployFlags(pillarDeployCmd); (err != nil) != tc.wantErr {
+				t.Fatalf("applyPillarDeployFlags(%v) = %v, wantErr=%v", tc.args, err, tc.wantErr)
+			}
+		})
+	}
+	reset(pillarDeployCmd.Flags())
 }

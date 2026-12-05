@@ -7,9 +7,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/0x3639/nomctl/internal/backup"
 	"github.com/0x3639/nomctl/internal/tui"
 	"github.com/0x3639/nomctl/internal/ui"
 	"github.com/0x3639/nomctl/internal/update"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 var flagTopInterval time.Duration
@@ -29,12 +31,22 @@ var topCmd = &cobra.Command{
 		}
 		var notes []string
 		if cfg.UpdateCheck && !flagNoUpdateCheck {
+			nodeVer, _, nodeKind, _ := backup.BinaryIdentity(cfg.BinaryPath())
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			c := update.Run(ctx, update.Options{Repo: cfg.ReleaseRepo, NodeRepo: cfg.RepoURL, NodeBranch: cfg.BranchName})
+			c := update.Run(ctx, update.Options{
+				Repo:          cfg.ReleaseRepo,
+				NodeRepo:      cfg.RepoURL,
+				NodeBranch:    cfg.BranchName,
+				NodeValidator: nodeKind,
+				V1ReleaseRepo: cfg.V1ReleaseRepo,
+				GitHubToken:   cfg.GitHubToken,
+			})
 			cancel()
-			notes = update.Lines(c, version, "")
-			tui.NodeRemoteCommit = c.NodeRemote
-			tui.NodeBranch = c.NodeBranch
+			notes = update.LinesForNode(c, version, nodeVer, "")
+			if nodeKind != validator.KindGoZenonV1 {
+				tui.NodeRemoteCommit = c.NodeRemote
+				tui.NodeBranch = c.NodeBranch
+			}
 		}
 		return tui.Top(cfg, flagTopInterval, pillarName(), notes)
 	},

@@ -9,9 +9,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/0x3639/nomctl/internal/alerts"
+	"github.com/0x3639/nomctl/internal/backup"
 	"github.com/0x3639/nomctl/internal/metrics"
 	"github.com/0x3639/nomctl/internal/producer"
 	"github.com/0x3639/nomctl/internal/update"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 var (
@@ -47,20 +49,32 @@ CPU %% and the sync rate are measured over --wait (default 2s).`,
 		}
 		checkCtx, cancelCheck := context.WithTimeout(ctx, 20*time.Second)
 		defer cancelCheck()
-		for _, line := range updateLines(checkCtx, sample.Node.Commit) {
+		for _, line := range updateLines(checkCtx, sample.Node.Version, sample.Node.Commit) {
 			fmt.Fprintf(cmd.OutOrStdout(), "%-9s %s\n", "Update", line)
 		}
 		return nil
 	},
 }
 
+func installedValidator() validator.Kind {
+	_, _, kind, _ := backup.BinaryIdentity(cfg.BinaryPath())
+	return kind
+}
+
 // updateLines runs the cached update check and renders any "Update" lines.
-func updateLines(ctx context.Context, nodeCommit string) []string {
+func updateLines(ctx context.Context, nodeVersion, nodeCommit string) []string {
 	if !cfg.UpdateCheck || flagNoUpdateCheck {
 		return nil
 	}
-	c := update.Run(ctx, update.Options{Repo: cfg.ReleaseRepo, NodeRepo: cfg.RepoURL, NodeBranch: cfg.BranchName})
-	return update.Lines(c, version, nodeCommit)
+	c := update.Run(ctx, update.Options{
+		Repo:          cfg.ReleaseRepo,
+		NodeRepo:      cfg.RepoURL,
+		NodeBranch:    cfg.BranchName,
+		NodeValidator: installedValidator(),
+		V1ReleaseRepo: cfg.V1ReleaseRepo,
+		GitHubToken:   cfg.GitHubToken,
+	})
+	return update.LinesForNode(c, version, nodeVersion, nodeCommit)
 }
 
 // pillarName prefers the alerts configuration, then NOMCTL_PILLAR_NAME.

@@ -424,3 +424,44 @@ law orchestrator_sync_preserves_producer:
 # Orchestrator sync operations exclude voting stores and unrelated files.
 law orchestrator_sync_preserves_other:
   {(M.orchestrator_sync_path(M.OrchVotes{}) || M.orchestrator_sync_path(M.OrchOther{})) == False{} : Bool}
+
+
+# Mismatched storage engines (goleveldb vs Pebble v2) are never compatible.
+law storage_mismatch_rejected:
+  {(M.data_compatible(M.LevelDB{}, M.Pebble{}) || M.data_compatible(M.Pebble{}, M.LevelDB{})) == False{} : Bool}
+
+# Unknown storage engines never count as confirmed-compatible.
+law unknown_storage_rejected:
+  for +e: M.Engine
+  {(M.data_compatible(M.UnknownEngine{}, e) || M.data_compatible(e, M.UnknownEngine{})) == False{} : Bool}
+
+# Matching known storage engines are compatible.
+law matching_storage_accepted:
+  {(M.data_compatible(M.LevelDB{}, M.LevelDB{}) && M.data_compatible(M.Pebble{}, M.Pebble{})) == True{} : Bool}
+
+# A Pebble v2 validator (go-zenon-v1) rejects goleveldb and unknown data-only restores or snapshots.
+law pebble_rejects_non_pebble_data_only:
+  {(M.data_only_allowed(M.Pebble{}, M.LevelDB{}) || M.data_only_allowed(M.Pebble{}, M.UnknownEngine{})) == False{} : Bool}
+
+# A goleveldb validator (go-zenon) rejects Pebble v2 data-only restores or snapshots.
+law leveldb_rejects_pebble_data_only:
+  {M.data_only_allowed(M.LevelDB{}, M.Pebble{}) == False{} : Bool}
+
+# Switching onto Pebble v2 with existing non-Pebble chain data requires a complete resync.
+law pebble_switch_requires_resync:
+  {(M.upgrade_needs_resync(M.LevelDB{}, M.Pebble{}, True{}) && M.upgrade_needs_resync(M.UnknownEngine{}, M.Pebble{}, True{})) == True{} : Bool}
+
+# Same-engine upgrades preserve chain data without requiring a resync.
+law same_engine_upgrade_needs_no_resync:
+  {(M.upgrade_needs_resync(M.Pebble{}, M.Pebble{}, True{}) || M.upgrade_needs_resync(M.LevelDB{}, M.LevelDB{}, True{})) == False{} : Bool}
+
+# Cross-engine upgrades cannot proceed without explicit resync approval.
+law engine_switch_requires_resync_approval:
+  for +restore_point_ready: Bool
+  {M.upgrade_allowed(True{}, False{}, restore_point_ready) == False{} : Bool}
+
+# Every in-place node upgrade requires a prepared restore point.
+law upgrade_requires_restore_point:
+  for +needs_resync: Bool
+  for +resync_approved: Bool
+  {M.upgrade_allowed(needs_resync, resync_approved, False{}) == False{} : Bool}

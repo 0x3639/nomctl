@@ -3,13 +3,31 @@ title: Deploy
 description: "How nomctl deploy builds znnd from source, installs Go, writes the go-zenon systemd unit, and how to choose a repository and branch."
 ---
 
-`nomctl deploy` builds the node from source and sets up its systemd service.
+`nomctl deploy` builds the node from source and sets up its systemd service, or installs a prebuilt `go-zenon-v1` (Early Beta) release with `--v1-beta`.
 
 ```bash
 sudo nomctl deploy [--repo URL] [--branch NAME]
+sudo nomctl deploy --v1-beta [--version TAG] [--yes] [--resync]
 ```
 
-## What happens
+## Deploying `go-zenon-v1` (Early Beta) from scratch
+
+To install a prebuilt [`0x3639/go-zenon-v1`](https://github.com/0x3639/go-zenon-v1) binary on a fresh server without installing a Go toolchain:
+
+```bash
+sudo nomctl deploy --v1-beta                      # interactive release picker
+sudo nomctl deploy --v1-beta --version v0.1.0-rc1 # exact release tag
+sudo nomctl deploy --v1-beta --yes                # newest published release
+```
+
+Or open `sudo nomctl` and choose **Install & upgrade › Deploy go-zenon-v1 (early beta)**.
+
+- **Verification**: every archive is verified against `SHA256CHECKSUMS.txt` (and GitHub's `sha256:` asset digest). Whenever a release also publishes `SHA256CHECKSUMS.txt.asc`, pinned GnuPG verification against `0x3639.gpg` is automatically enforced.
+- **Storage & sync**: `go-zenon-v1` uses CockroachDB **Pebble v2** rather than `goleveldb`, so a fresh node performs a complete sync from genesis (existing `go-zenon` bootstrap snapshots are `goleveldb` and will be refused).
+- **Existing installations**: if a node service or binary is already installed, `deploy --v1-beta` refuses to overwrite it without a backup—use `sudo nomctl upgrade-node --v1-beta` instead so a protected restore point is captured before switching. If only leftover `goleveldb` chain data remains with no service installed, `--resync` approves wiping chain folders while preserving `wallet/` and `config.json`.
+- **Building `go-zenon-v1` from source**: `nomctl deploy --repo https://github.com/0x3639/go-zenon-v1.git` is also supported and automatically selects Go `1.26.0`, branch `main`, and `CGO_ENABLED=0`.
+
+## What happens (source deploy)
 
 1. **Pre-flight checks**: at least 4 cores and 4 GiB RAM, `systemd-timesyncd` pointed at `time.cloudflare.com` (the config is patched and the service restarted if needed), and Internet connectivity. Service control and diagnostic commands skip these; `--skip-preflight` or `NOMCTL_SKIP_PREFLIGHT=true` disables them.
 2. **Dependencies**: `git`, `make` and `gcc` are installed with apt if missing.
@@ -33,7 +51,7 @@ SuccessExitStatus=SIGKILL 9
 ExecStart=:"/usr/local/bin/znnd" --data "/root/.znn"
 KillMode=control-group
 Restart=on-failure
-TimeoutStopSec=10s
+TimeoutStopSec=30s
 TimeoutStartSec=10s
 [Install]
 WantedBy=multi-user.target
@@ -41,9 +59,9 @@ WantedBy=multi-user.target
 
 ## Choosing a repository and branch
 
-From **Install & upgrade › Deploy a node from source**, the menu offers `zenon-network`, `hypercore-one` or a custom URL, then lists the remote branches with `master` first. From the command line pass `--repo` and `--branch`, or set `NOMCTL_REPO_URL` and `NOMCTL_BRANCH_NAME`.
+From **Install & upgrade › Deploy a node from source**, the menu offers `zenon-network`, `hypercore-one`, `go-zenon-v1 (early beta)`, or a custom URL, then lists the remote branches with `master`/`main` first. From the command line pass `--repo` and `--branch`, or set `NOMCTL_REPO_URL` and `NOMCTL_BRANCH_NAME`.
 
-Stopping sends SIGTERM to the service's own processes and SIGKILL after 10 seconds; nothing outside the unit's cgroup is touched, so several nodes can share a host. (The bash toolkit's unit ran `pkill -9 znnd`, which would have killed all of them.)
+Stopping sends SIGTERM to the service's own processes and SIGKILL after 30 seconds; nothing outside the unit's cgroup is touched, so several nodes can share a host. (The bash toolkit's unit ran `pkill -9 znnd`, which would have killed all of them.)
 
 ## Upgrading an existing node
 

@@ -18,6 +18,7 @@ import (
 	"github.com/0x3639/nomctl/internal/orchestrator"
 	"github.com/0x3639/nomctl/internal/resync"
 	"github.com/0x3639/nomctl/internal/service"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 type vector struct {
@@ -174,5 +175,22 @@ func TestBendOrchestratorSyncScope(t *testing.T) {
 	names := []string{"events", "queues", "config.json", "tss", "producer", "unwrap-pool-votes", "other"}
 	for _, v := range vectors(t, "orchestrator_sync", 1, len(names)) {
 		compare(t, v, bit(orchestrator.IsSyncDir(names[v.Args[0]])))
+	}
+}
+
+func TestBendStoragePolicy(t *testing.T) {
+	t.Parallel()
+	engines := []validator.Engine{validator.EngineLevelDB, validator.EnginePebble, validator.EngineUnknown}
+	for _, v := range vectors(t, "storage_compat", 2, len(engines)*len(engines)) {
+		compare(t, v, bit(validator.DataCompatible(engines[v.Args[0]], engines[v.Args[1]])))
+	}
+	for _, v := range vectors(t, "data_only_allowed", 2, len(engines)*len(engines)) {
+		compare(t, v, bit(validator.DataOnlyAllowed(engines[v.Args[0]], engines[v.Args[1]])))
+	}
+	for _, v := range vectors(t, "upgrade_resync", 3, len(engines)*len(engines)*2) {
+		compare(t, v, bit(validator.UpgradeNeedsResync(engines[v.Args[0]], engines[v.Args[1]], v.Args[2] == 1)))
+	}
+	for _, v := range vectors(t, "upgrade_allowed", 3, 8) {
+		compare(t, v, bit(validator.UpgradeAllowed(v.Args[0] == 1, v.Args[1] == 1, v.Args[2] == 1)))
 	}
 }

@@ -20,6 +20,8 @@ const (
 	menuTools            Action = "tools"
 	ActionBack           Action = "back"
 	ActionUpgradeSource  Action = "upgrade-source"
+	ActionDeployV1Beta   Action = "deploy-v1-beta"
+	ActionUpgradeV1Beta  Action = "upgrade-v1-beta"
 	ActionUpgradeNomctl  Action = "upgrade-nomctl"
 	ActionWalletBackup   Action = "backup-wallet"
 	ActionWalletRestore  Action = "restore-wallet"
@@ -86,9 +88,11 @@ var menus = map[Action]menuDefinition{
 	menuInstall: {"Install & upgrade", []menuEntry{
 		{ActionMigration, "Migrate to a new device", "Preview, copy with rsync, and confirm a guarded handoff to a new server."},
 		{ActionDeploy, "Deploy a node from source", "Choose a repository and branch; build and set up the node service."},
-		{ActionPillarDep, "Deploy a Pillar", "Build official go-zenon master and configure the producer key."},
+		{ActionDeployV1Beta, "Deploy go-zenon-v1 (early beta)", "Download a verified go-zenon-v1 release, set up the service and sync from genesis."},
+		{ActionPillarDep, "Deploy a Pillar", "Deploy official go-zenon (or opt into go-zenon-v1 early beta) and configure the producer key."},
 		{ActionUpgradeSource, "Upgrade a node from source", "Build first, then back up chain data and replace the installed binary."},
 		{ActionUpgradeNode, "Upgrade a node from signed release", "Select a go-zenon-releases version; verify its signature before upgrading."},
+		{ActionUpgradeV1Beta, "Upgrade or switch to go-zenon-v1 (early beta)", "Install a go-zenon-v1 release with a required restore point; resyncs when switching from go-zenon."},
 		{ActionUpgradeNomctl, "Upgrade nomctl", "Install the latest release and reopen the menu with the new version."},
 	}},
 	menuPillar: {"Pillar & orchestrator", []menuEntry{

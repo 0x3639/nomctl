@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/0x3639/nomctl/internal/backup"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 // Manifest describes what a backup archive holds.
@@ -24,6 +25,8 @@ type Manifest struct {
 	Files        int   `json:"files"`
 	// StagingBytes includes conservative space for files and parent directories.
 	StagingBytes int64 `json:"staging_bytes"`
+	// StorageEngine is the detected database engine (goleveldb or pebble), or empty when indeterminate.
+	StorageEngine validator.Engine `json:"storage_engine,omitempty"`
 }
 
 // Inspect reads every entry of a backup archive and checks that it is an
@@ -44,6 +47,7 @@ func Inspect(archive string) (Manifest, error) {
 func InspectReader(r io.Reader) (Manifest, error) {
 	var m Manifest
 	present := map[string]bool{}
+	var entryNames []string
 	err := walkReader(r, func(h *tar.Header, _ io.Reader) error {
 		folder, rel, err := entryPath(h.Name)
 		if err != nil {
@@ -51,6 +55,9 @@ func InspectReader(r io.Reader) (Manifest, error) {
 		}
 		if folder == "" {
 			return nil // the archive root itself
+		}
+		if rel != "" {
+			entryNames = append(entryNames, folder+"/"+rel)
 		}
 		overhead := int64(strings.Count(h.Name, "/")+1) * (64 << 10)
 		if h.Size > math.MaxInt64-overhead-m.StagingBytes {
@@ -82,6 +89,7 @@ func InspectReader(r io.Reader) (Manifest, error) {
 	if len(m.Folders) == 0 {
 		return Manifest{}, errors.New("backup holds none of the chain-data folders")
 	}
+	m.StorageEngine = validator.DetectArchiveEntries(entryNames)
 	return m, nil
 }
 

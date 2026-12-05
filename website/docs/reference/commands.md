@@ -17,9 +17,11 @@ Every menu action is a subcommand. All require root except `--help`, `--version`
 
 | Command | Notes |
 |---|---|
-| `nomctl deploy [--repo URL] [--branch NAME]` | [Deploy](/guide/deploy) |
-| `nomctl upgrade-node [--repo URL] [--branch NAME] [--restore-point-keep DAYS_OR_indefinite] [--yes]` | [Source upgrades](/guide/upgrading#source-upgrades) (default); builds before downtime, then creates a protected restore point and installs |
-| `nomctl upgrade-node --signed [--version TAG] [--restore-point-keep DAYS_OR_indefinite] [--yes]` | [Signed node releases](/guide/upgrading#signed-node-releases); `--version` requires `--signed`, which cannot be combined with `--repo` or `--branch` |
+| `nomctl deploy [--repo URL] [--branch NAME]` | [Deploy](/guide/deploy) from source |
+| `nomctl deploy --v1-beta [--version TAG] [--yes] [--resync]` | [Deploy go-zenon-v1 (early beta)](/guide/deploy#deploying-go-zenon-v1-early-beta-from-scratch) from a verified prebuilt release |
+| `nomctl upgrade-node [--repo URL] [--branch NAME] [--resync] [--restore-point-keep DAYS_OR_indefinite] [--yes]` | [Source upgrades](/guide/upgrading#source-upgrades) (default); builds before downtime, then creates a protected restore point and installs |
+| `nomctl upgrade-node --signed [--version TAG] [--resync] [--restore-point-keep DAYS_OR_indefinite] [--yes]` | [Signed node releases](/guide/upgrading#signed-node-releases); `--version` requires `--signed` or `--v1-beta` |
+| `nomctl upgrade-node --v1-beta [--version TAG] [--resync] [--restore-point-keep DAYS_OR_indefinite] [--yes]` | [go-zenon-v1 (early beta) upgrades & switching](/guide/upgrading#go-zenon-v1-early-beta-upgrades-and-switching); requires `--resync` in `--yes` mode only when switching storage engines |
 | `nomctl start` / `stop` / `restart` | [Service control](/guide/service) |
 | `nomctl logs [-f] [-n LINES]` | last 20 lines, or follow |
 | `nomctl resync` | wipe chain data, keep wallet and config |
@@ -71,7 +73,7 @@ Every menu action is a subcommand. All require root except `--help`, `--version`
 
 | Command | Notes |
 |---|---|
-| `nomctl pillar deploy [--yes] [--password P]` | [Deploy a Pillar](/guide/pillar): official go-zenon master + service + producer key, in one |
+| `nomctl pillar deploy [--v1-beta [--version TAG] [--resync]] [--yes] [--password P]` | [Deploy a Pillar](/guide/pillar): official go-zenon master (or opt-in `--v1-beta` release) + service + producer key, in one |
 | `nomctl pillar setup [--yes] [--password P]` (or `NOMCTL_PRODUCER_PASSWORD`) | [Pillar producer](/guide/pillar): create or configure the producer key, write `config.json`, restart the node |
 | `nomctl pillar status [--show-password]` | producer address, key file, which Pillar uses it |
 

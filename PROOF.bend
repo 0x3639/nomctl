@@ -668,3 +668,40 @@ def Laws.orchestrator_sync_preserves_producer():
 
 def Laws.orchestrator_sync_preserves_other():
   {==}
+
+
+def Laws.storage_mismatch_rejected():
+  {==}
+
+def Laws.unknown_storage_rejected(e):
+  match e:
+    case M.LevelDB{}: {==}
+    case M.Pebble{}: {==}
+    case M.UnknownEngine{}: {==}
+
+def Laws.matching_storage_accepted():
+  {==}
+
+def Laws.pebble_rejects_non_pebble_data_only():
+  {==}
+
+def Laws.leveldb_rejects_pebble_data_only():
+  {==}
+
+def Laws.pebble_switch_requires_resync():
+  {==}
+
+def Laws.same_engine_upgrade_needs_no_resync():
+  {==}
+
+def Laws.engine_switch_requires_resync_approval(restore_point_ready):
+  match restore_point_ready:
+    case False{}: {==}
+    case True{}: {==}
+
+def Laws.upgrade_requires_restore_point(needs_resync, resync_approved):
+  match needs_resync resync_approved:
+    case False{} False{}: {==}
+    case False{} True{}: {==}
+    case True{} False{}: {==}
+    case True{} True{}: {==}

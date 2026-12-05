@@ -12,6 +12,8 @@ func TestSavedBinaryInfo(t *testing.T) {
 		name, output, version, commit string
 	}{
 		{"znnd", "Starting znnd.\nversion: v0.0.8\ngit-commit-hash: abc123\nznnd\nVersion:v0.0.8\nGo Version:go1.26\nCommit hash:abc123\n", "v0.0.8", "abc123"},
+		{"go-zenon-v1", "znnd version v0.1.0-rc1 (commit 17e2411f40d2644fdf11a7d2dc4cdd6b5a6e7fc5)\n", "v0.1.0-rc1", "17e2411f40d2644fdf11a7d2dc4cdd6b5a6e7fc5"},
+		{"go-zenon-v1 control char", "znnd version v0.1.0-rc1\x1b[31m (commit abc123)\n", "", "abc123"},
 		{"missing", "Version:\nCommit hash:\n", "", ""},
 		{"unrelated", "Go Version:go1.26\nOperating System:linux\n", "", ""},
 		{"control characters", "Version:v1\x1b[31m\nCommit hash:bad\x01value\n", "", ""},

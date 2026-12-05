@@ -164,7 +164,15 @@ func fileExists(path string) bool {
 // node that is already deployed is rebuilt from master and restarted; an
 // existing producer configuration is kept (Setup asks when interactive).
 func Deploy(cfg config.Config, opts Options) (Result, error) {
-	if err := deployRun(cfg, deploy.OfficialRepoURL, deploy.OfficialBranch); err != nil {
+	return DeployWith(cfg, func(c config.Config) error {
+		return deployRun(c, deploy.OfficialRepoURL, deploy.OfficialBranch)
+	}, opts)
+}
+
+// DeployWith runs a custom node deployment function (such as a prebuilt
+// go-zenon-v1 beta release deploy) and then configures the producer key.
+func DeployWith(cfg config.Config, deployNode func(config.Config) error, opts Options) (Result, error) {
+	if err := deployNode(cfg); err != nil {
 		return Result{}, err
 	}
 	return Setup(cfg, opts)

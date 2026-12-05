@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 func TestVersions(t *testing.T) {
@@ -220,5 +222,39 @@ func TestSaveUsesIndependentTemporaryFile(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(existing); string(data) != "example content" {
 		t.Fatal("unrelated temporary-path target changed")
+	}
+}
+
+func TestNewerReleaseAndV1UpdateLines(t *testing.T) {
+	cases := []struct {
+		cand, run string
+		want      bool
+	}{
+		{"v0.1.0-rc2", "v0.1.0-rc1", true},
+		{"v0.1.0-rc10", "v0.1.0-rc2", true},
+		{"v0.1.0", "v0.1.0-rc1", true},
+		{"v0.1.0-rc1", "v0.1.0-rc1", false},
+		{"v0.1.0-rc1", "v0.1.0", false},
+		{"v0.2.0-rc1", "v0.1.0", true},
+		{"v0.1.0-rc2", "0.0.1-v1", true},
+	}
+	for _, tc := range cases {
+		if got := NewerRelease(tc.cand, tc.run); got != tc.want {
+			t.Errorf("NewerRelease(%q, %q) = %v, want %v", tc.cand, tc.run, got, tc.want)
+		}
+	}
+
+	c := Check{
+		NodeValidator: validator.KindGoZenonV1,
+		V1Latest:      "v0.1.0-rc2",
+		NodeBranch:    "master",
+		NodeRemote:    "deadbeef1234567",
+	}
+	lines := LinesForNode(c, "0.17.0", "v0.1.0-rc1", "17e2411")
+	if len(lines) != 1 || !strings.Contains(lines[0], "go-zenon-v1 v0.1.0-rc2 available") || !strings.Contains(lines[0], "--v1-beta") {
+		t.Fatalf("v1 update lines = %v", lines)
+	}
+	if got := LinesForNode(c, "0.17.0", "v0.1.0-rc2", "17e2411"); len(got) != 0 {
+		t.Fatalf("up-to-date v1 should not warn: %v", got)
 	}
 }

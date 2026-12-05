@@ -50,7 +50,7 @@ func RunRestorePointWithOptions(cfg config.Config, id string, opts RestorePointO
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
-	return run(cfg, p.ArchivePath(), true, b)
+	return run(cfg, p.ArchivePath(), true, b, p.StorageEngine)
 }
 
 type pointBinary struct {

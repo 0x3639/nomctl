@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/0x3639/nomctl/internal/config"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 func TestHashURL(t *testing.T) {
@@ -520,5 +521,43 @@ func TestRunRollbackRestoresAbsentFolders(t *testing.T) {
 				t.Errorf("calls = %v", h.calls)
 			}
 		})
+	}
+}
+
+func TestRunRefusesIncompatibleStorageEngineBeforeStopping(t *testing.T) {
+	snapBytes := makeZip(t, goodEntries()) // goleveldb snapshot
+	sum := sha256.Sum256(snapBytes)
+	hashText := hex.EncodeToString(sum[:]) + "\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, ".hash"):
+			_, _ = w.Write([]byte(hashText))
+		case strings.HasSuffix(r.URL.Path, ".zip"):
+			_, _ = w.Write(snapBytes)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := config.Default()
+	cfg.ZnnDir = t.TempDir()
+	cfg.BackupDir = t.TempDir()
+	cfg.MinFreeSpaceKB = 0
+	oldStop, oldStart, oldDetect := stopService, startService, detectInstalledEngine
+	t.Cleanup(func() { stopService, startService, detectInstalledEngine = oldStop, oldStart, oldDetect })
+	stops := 0
+	stopService = func(string) error { stops++; return nil }
+	startService = func(string) error { return nil }
+	detectInstalledEngine = func(config.Config) (validator.Kind, validator.Engine) {
+		return validator.KindGoZenonV1, validator.EnginePebble
+	}
+
+	err := Run(context.Background(), cfg, Options{URL: srv.URL + "/snap.zip"})
+	if err == nil || !strings.Contains(err.Error(), "snapshot storage engine mismatch") {
+		t.Fatalf("expected storage engine mismatch error, got %v", err)
+	}
+	if stops != 0 {
+		t.Fatalf("node was stopped despite storage mismatch")
 	}
 }
