@@ -11,6 +11,7 @@ import (
 
 	"github.com/0x3639/nomctl/internal/config"
 	"github.com/0x3639/nomctl/internal/execx"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 // BuildSource clones and builds without installing or touching the service.
@@ -32,8 +33,19 @@ func BuildSource(ctx context.Context, cfg config.Config, repoURL, branch, srcDir
 	}
 	built := filepath.Join(srcDir, "build", cfg.BinaryName)
 	slog.Info(fmt.Sprintf("Building %s from commit %s...", cfg.BinaryName, commit))
-	if err := execx.New(cfg.GoBinary(), "build", "-o", built, "./cmd/"+cfg.BinaryName).
-		Context(ctx).Dir(srcDir).Env("GO111MODULE=on", "GOWORK=off").Run(); err != nil {
+	buildArgs := []string{"build", "-o", built, "./cmd/" + cfg.BinaryName}
+	buildEnv := []string{"GO111MODULE=on", "GOWORK=off"}
+	if validator.KindForRepo(repoURL) == validator.KindGoZenonV1 {
+		// go-zenon-v1 is pure Go and embeds version/commit via ldflags.
+		buildEnv = append(buildEnv, "CGO_ENABLED=0")
+		buildArgs = []string{
+			"build", "-trimpath",
+			"-ldflags", fmt.Sprintf("-s -w -X main.Version=source-%s -X main.Commit=%s", branch, commit),
+			"-o", built, "./cmd/" + cfg.BinaryName,
+		}
+	}
+	if err := execx.New(cfg.GoBinary(), buildArgs...).
+		Context(ctx).Dir(srcDir).Env(buildEnv...).Run(); err != nil {
 		return "", "", fmt.Errorf("build %s: %w", cfg.BinaryName, err)
 	}
 	st, err := os.Lstat(built)

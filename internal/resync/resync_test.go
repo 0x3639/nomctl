@@ -11,7 +11,7 @@ import (
 
 func TestWipePreservesWalletAndConfig(t *testing.T) {
 	data := t.TempDir()
-	for _, d := range []string{"network", "nom", "consensus", "log", "wallet", "cache"} {
+	for _, d := range []string{"network", "nom", "consensus", "cache", "log", "wallet", "other"} {
 		if err := os.MkdirAll(filepath.Join(data, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -19,10 +19,10 @@ func TestWipePreservesWalletAndConfig(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(data, "config.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := Wipe(data); n != 4 || err != nil {
-		t.Errorf("deleted %d, want 4 (err %v)", n, err)
+	if n, err := Wipe(data); n != 5 || err != nil {
+		t.Errorf("deleted %d, want 5 (err %v)", n, err)
 	}
-	for _, kept := range []string{"wallet", "cache", "config.json"} {
+	for _, kept := range []string{"wallet", "other", "config.json"} {
 		if _, err := os.Stat(filepath.Join(data, kept)); err != nil {
 			t.Errorf("%s should be preserved", kept)
 		}

@@ -235,3 +235,42 @@ func TestSaveAndEffective(t *testing.T) {
 		t.Errorf("save new: %q %v", backup, err)
 	}
 }
+
+func TestValidateGoZenonV1Settings(t *testing.T) {
+	v1Cfg := `{
+		"LogLevel": "trace",
+		"SharedCacheBytes": 167772160,
+		"HotCacheBytes": 33554432,
+		"RPC": {
+			"HTTPHost": "127.0.0.1",
+			"MaxSubscriptionsPerConn": 64,
+			"MaxSubscriptions": 4096,
+			"MaxWSConnectionsPerIP": 0,
+			"MaxConcurrentHTTPRequests": 256,
+			"MaxConcurrentWSRequests": 256,
+			"MaxHTTPConnections": 1024,
+			"MaxWSConnections": 1024
+		},
+		"Net": {
+			"P2PBackend": "libp2p",
+			"BootstrapPeers": ["/ip4/1.2.3.4/tcp/35995/p2p/12D3KooWTest"],
+			"NATPortMap": true,
+			"PeerstoreDir": ""
+		}
+	}`
+	d, err := Parse([]byte(v1Cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateStrict(d); err != nil {
+		t.Fatalf("valid go-zenon-v1 config rejected: %v", err)
+	}
+	badBackend, _ := Parse([]byte(`{"Net": {"P2PBackend": "bogus"}}`))
+	if err := Validate(badBackend); err == nil {
+		t.Fatal("invalid P2PBackend accepted")
+	}
+	negCache, _ := Parse([]byte(`{"SharedCacheBytes": -1}`))
+	if err := Validate(negCache); err == nil {
+		t.Fatal("negative SharedCacheBytes accepted")
+	}
+}

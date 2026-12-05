@@ -20,29 +20,74 @@ import (
 
 func archiveName(goos, arch string) (string, error) {
 	if goos != "linux" || (arch != "amd64" && arch != "arm64") {
-		return "", fmt.Errorf("signed node upgrades support only linux/amd64 and linux/arm64 (got %s/%s)", goos, arch)
+		return "", fmt.Errorf("node release binaries support only linux/amd64 and linux/arm64 (got %s/%s)", goos, arch)
 	}
 	return "znnd-linux-" + arch + ".tar.gz", nil
 }
 
-// Fetch verifies the publisher's signature and archive checksum before extracting.
+func parseAssetDigest(digest string) (string, error) {
+	digest = strings.TrimSpace(digest)
+	if digest == "" {
+		return "", nil
+	}
+	hexPart, ok := strings.CutPrefix(strings.ToLower(digest), "sha256:")
+	if !ok {
+		return "", fmt.Errorf("unsupported release asset digest %q", digest)
+	}
+	decoded, err := hex.DecodeString(hexPart)
+	if err != nil || len(decoded) != sha256.Size {
+		return "", fmt.Errorf("invalid release asset SHA-256 digest %q", digest)
+	}
+	return hexPart, nil
+}
+
+// Fetch verifies the release archive checksum — and its GPG signature whenever
+// required by policy or published alongside the release — before extracting.
 // dir must be a private staging directory owned by the caller.
 func (c *Client) Fetch(ctx context.Context, release Release, dir, goos, arch string) (string, error) {
 	name, err := archiveName(goos, arch)
 	if err != nil {
 		return "", err
 	}
-	if !execx.Exists("gpg") {
-		return "", fmt.Errorf("gpg is required to verify releases; install it with: apt-get install gnupg")
+	archiveAsset, err := release.asset(name)
+	if err != nil {
+		return "", err
 	}
-	// Check all required assets before starting any download.
-	var assets []Asset
-	for _, n := range []string{name, checksumName, checksumName + ".asc"} {
-		a, err := release.asset(n)
-		if err != nil {
-			return "", err
+	sumAsset, err := release.asset(checksumName)
+	if err != nil {
+		return "", err
+	}
+	apiDigest, err := parseAssetDigest(archiveAsset.Digest)
+	if err != nil {
+		return "", err
+	}
+
+	sigAsset, hasSig, err := release.findAsset(checksumName + ".asc")
+	if err != nil {
+		return "", err
+	}
+	verifyGPG := false
+	switch c.spec.Signing {
+	case SigningRequired:
+		if !hasSig {
+			return "", fmt.Errorf("release %s is missing %s", release.Tag, checksumName+".asc")
 		}
-		assets = append(assets, a)
+		verifyGPG = true
+	case SigningIfPresent:
+		if hasSig {
+			verifyGPG = true
+		}
+	default:
+		return "", fmt.Errorf("unsupported release signing policy")
+	}
+
+	if verifyGPG && !execx.Exists("gpg") {
+		return "", fmt.Errorf("gpg is required to verify signed releases; install it with: apt-get install gnupg")
+	}
+
+	assets := []Asset{archiveAsset, sumAsset}
+	if verifyGPG {
+		assets = append(assets, sigAsset)
 	}
 	for _, a := range assets {
 		slog.Info("Downloading " + a.Name + " for " + release.Tag + "...")
@@ -50,22 +95,28 @@ func (c *Client) Fetch(ctx context.Context, release Release, dir, goos, arch str
 		if a.Name == name {
 			limit = maxArchiveSize
 		}
-		url := fmt.Sprintf("https://api.github.com/repos/%s/releases/assets/%d", Repository, a.ID)
+		url := fmt.Sprintf("https://api.github.com/repos/%s/releases/assets/%d", c.spec.Repository, a.ID)
 		if err := c.download(ctx, url, filepath.Join(dir, a.Name), limit); err != nil {
 			return "", err
 		}
 	}
-	slog.Info("Downloading the release signing key...")
-	key := filepath.Join(dir, "signer.gpg")
-	if err := c.download(ctx, keyURL, key, 1<<20); err != nil {
-		return "", err
+
+	if verifyGPG {
+		slog.Info("Downloading the release signing key...")
+		key := filepath.Join(dir, "signer.gpg")
+		if err := c.download(ctx, c.spec.KeyURL, key, 1<<20); err != nil {
+			return "", err
+		}
+		slog.Info("Verifying checksum signature against signing key " + c.spec.SigningFingerprint + "...")
+		if err := verifySignature(ctx, dir, key, c.spec.SigningFingerprint); err != nil {
+			return "", err
+		}
+	} else {
+		slog.Info(fmt.Sprintf("Release %s has no GPG signature file; verifying %s and GitHub asset SHA-256 digest...", release.Tag, checksumName))
 	}
-	slog.Info("Verifying checksum signature against signing key " + SigningFingerprint + "...")
-	if err := verifySignature(ctx, dir, key, SigningFingerprint); err != nil {
-		return "", err
-	}
+
 	slog.Info("Verifying SHA-256 of " + name + "...")
-	if err := verifyChecksum(dir, name); err != nil {
+	if err := verifyChecksumWithDigest(dir, name, apiDigest); err != nil {
 		return "", err
 	}
 	slog.Info("Extracting the verified node binary...")
@@ -112,6 +163,10 @@ func validSigner(status, fingerprint string) bool {
 }
 
 func verifyChecksum(dir, name string) error {
+	return verifyChecksumWithDigest(dir, name, "")
+}
+
+func verifyChecksumWithDigest(dir, name, apiDigest string) error {
 	sums, err := os.ReadFile(filepath.Join(dir, checksumName))
 	if err != nil {
 		return err
@@ -129,7 +184,10 @@ func verifyChecksum(dir, name string) error {
 		want = strings.ToLower(fields[0])
 	}
 	if want == "" {
-		return fmt.Errorf("%s is not listed in signed %s", name, checksumName)
+		return fmt.Errorf("%s is not listed in %s", name, checksumName)
+	}
+	if apiDigest != "" && apiDigest != want {
+		return fmt.Errorf("SHA-256 mismatch between %s and GitHub release metadata for %s", checksumName, name)
 	}
 	got, err := backup.SHA256File(filepath.Join(dir, name))
 	if err != nil {

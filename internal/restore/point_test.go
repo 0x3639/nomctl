@@ -10,6 +10,7 @@ import (
 
 	"github.com/0x3639/nomctl/internal/backup"
 	"github.com/0x3639/nomctl/internal/config"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 func TestRestorePointRestoresMatchingPairOrRollsBack(t *testing.T) {
@@ -167,6 +168,50 @@ func TestRestorePointRestoresMatchingPairOrRollsBack(t *testing.T) {
 			}
 			if _, err := os.Stat(p.Dir); err != nil {
 				t.Fatal("restore point consumed during restoration")
+			}
+		})
+	}
+}
+
+func TestDataOnlyRestoreRefusesStorageEngineMismatchBeforeStopping(t *testing.T) {
+	levelArchive := tgz(t, dir("./"), dir("./nom/"), file("./nom/CURRENT", "cur"), file("./nom/000001.ldb", "x"))
+	pebbleArchive := tgz(t, dir("./"), dir("./nom/"), file("./nom/OPTIONS-000001", "opt"), file("./nom/000001.sst", "x"))
+
+	for _, tc := range []struct {
+		name      string
+		installed validator.Kind
+		engine    validator.Engine
+		archive   string
+		wantErr   bool
+	}{
+		{"pebble binary rejects leveldb archive", validator.KindGoZenonV1, validator.EnginePebble, levelArchive, true},
+		{"leveldb binary rejects pebble archive", validator.KindGoZenon, validator.EngineLevelDB, pebbleArchive, true},
+		{"pebble binary accepts pebble archive", validator.KindGoZenonV1, validator.EnginePebble, pebbleArchive, false},
+		{"leveldb binary accepts leveldb archive", validator.KindGoZenon, validator.EngineLevelDB, levelArchive, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.ZnnDir = t.TempDir()
+			cfg.BackupDir = t.TempDir()
+			oldStop, oldStart, oldDetect := stopService, startService, detectInstalledEngine
+			t.Cleanup(func() { stopService, startService, detectInstalledEngine = oldStop, oldStart, oldDetect })
+			stops := 0
+			stopService = func(string) error { stops++; return nil }
+			startService = func(string) error { return nil }
+			detectInstalledEngine = func(config.Config) (validator.Kind, validator.Engine) {
+				return tc.installed, tc.engine
+			}
+			err := Run(cfg, tc.archive)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Run = %v, wantErr = %v", err, tc.wantErr)
+			}
+			if tc.wantErr {
+				if !strings.Contains(err.Error(), "storage engine mismatch") {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if stops != 0 {
+					t.Fatalf("service stopped despite storage engine mismatch")
+				}
 			}
 		})
 	}

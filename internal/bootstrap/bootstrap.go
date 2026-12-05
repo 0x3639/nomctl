@@ -26,6 +26,7 @@ import (
 	"github.com/0x3639/nomctl/internal/logx"
 	"github.com/0x3639/nomctl/internal/restore"
 	"github.com/0x3639/nomctl/internal/service"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 // Dirs are the data directories a snapshot supplies. Inside the zip each one
@@ -52,11 +53,15 @@ type Options struct {
 
 // Hooks that Run goes through so tests can stub the host.
 var (
-	stopService  = service.Stop
-	startService = service.Start
-	diskFree     = fsx.DiskFree
-	installDirs  = install
-	httpClient   = newClient()
+	stopService           = service.Stop
+	startService          = service.Start
+	diskFree              = fsx.DiskFree
+	installDirs           = install
+	httpClient            = newClient()
+	detectInstalledEngine = func(cfg config.Config) (validator.Kind, validator.Engine) {
+		_, _, kind, engine := backup.BinaryIdentity(cfg.BinaryPath())
+		return kind, engine
+	}
 )
 
 // newClient bounds how long a peer may withhold response headers without
@@ -123,6 +128,8 @@ type Manifest struct {
 	Uncompressed int64
 	// Files per data directory.
 	Files map[string]int
+	// StorageEngine is the detected database engine (goleveldb or pebble).
+	StorageEngine validator.Engine
 }
 
 // Inspect reads the zip's central directory and checks that every entry
@@ -135,8 +142,9 @@ func Inspect(zipPath string) (Manifest, error) {
 	}
 	defer func() { _ = r.Close() }()
 	m := Manifest{Files: map[string]int{}}
+	var entryNames []string
 	for _, f := range r.File {
-		dir, _, err := split(f.Name)
+		dir, rel, err := split(f.Name)
 		if err != nil {
 			return Manifest{}, err
 		}
@@ -148,12 +156,16 @@ func Inspect(zipPath string) (Manifest, error) {
 		}
 		m.Files[dir]++
 		m.Uncompressed += int64(f.UncompressedSize64) //nolint:gosec // sizes are far below MaxInt64
+		if rel != "" {
+			entryNames = append(entryNames, dir+"/"+rel)
+		}
 	}
 	for _, d := range Dirs {
 		if m.Files[d] == 0 {
 			return Manifest{}, fmt.Errorf("snapshot has no files under backup/%s.bak/", d)
 		}
 	}
+	m.StorageEngine = validator.DetectArchiveEntries(entryNames)
 	return m, nil
 }
 
@@ -395,6 +407,10 @@ func Run(ctx context.Context, cfg config.Config, opts Options) error {
 	manifest, err := Inspect(archive)
 	if err != nil {
 		return err
+	}
+	if installedKind, installedEngine := detectInstalledEngine(cfg); !validator.DataOnlyAllowed(installedEngine, manifest.StorageEngine) {
+		return fmt.Errorf("snapshot storage engine mismatch: installed %s uses %s, but snapshot contains %s data (sync from genesis with 'nomctl resync' or provide a %s snapshot)",
+			installedKind, installedEngine, manifest.StorageEngine, installedEngine)
 	}
 	if err := os.MkdirAll(cfg.ZnnDir, 0o755); err != nil {
 		return err

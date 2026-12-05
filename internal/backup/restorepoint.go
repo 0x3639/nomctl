@@ -16,24 +16,27 @@ import (
 
 	"github.com/0x3639/nomctl/internal/config"
 	"github.com/0x3639/nomctl/internal/logx"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 // RestorePoint is kept in its own directory, outside List/Prune and the
 // disk-pressure deletion pool. KeepDays is a UI suggestion, never an automatic
 // deletion policy. The matching node binary survives subsequent upgrades.
 type RestorePoint struct {
-	ID            string    `json:"id"`
-	Service       string    `json:"service"`
-	CreatedAt     time.Time `json:"created_at"`
-	KeepDays      int       `json:"keep_days"`
-	Label         string    `json:"label"`
-	Complete      bool      `json:"complete"`
-	BinarySHA256  string    `json:"binary_sha256"`
-	BinaryVersion string    `json:"binary_version,omitempty"`
-	BinaryCommit  string    `json:"binary_commit,omitempty"`
-	Dir           string    `json:"-"`
-	Size          int64     `json:"-"`
-	Problem       string    `json:"-"`
+	ID              string           `json:"id"`
+	Service         string           `json:"service"`
+	CreatedAt       time.Time        `json:"created_at"`
+	KeepDays        int              `json:"keep_days"`
+	Label           string           `json:"label"`
+	Complete        bool             `json:"complete"`
+	BinarySHA256    string           `json:"binary_sha256"`
+	BinaryVersion   string           `json:"binary_version,omitempty"`
+	BinaryCommit    string           `json:"binary_commit,omitempty"`
+	BinaryValidator validator.Kind   `json:"binary_validator,omitempty"`
+	StorageEngine   validator.Engine `json:"storage_engine,omitempty"`
+	Dir             string           `json:"-"`
+	Size            int64            `json:"-"`
+	Problem         string           `json:"-"`
 }
 
 func RestorePointsDir(cfg config.Config) string {
@@ -101,7 +104,13 @@ func PrepareRestorePoint(cfg config.Config, label string) (*Snapshot, error) {
 	if err != nil {
 		return fail(err)
 	}
-	point.BinaryVersion, point.BinaryCommit = savedBinaryInfo(point.BinaryPath())
+	var binaryEngine validator.Engine
+	point.BinaryVersion, point.BinaryCommit, point.BinaryValidator, binaryEngine = BinaryIdentity(point.BinaryPath())
+	if dataEngine, _ := validator.DetectDataDir(cfg.ZnnDir); dataEngine != validator.EngineUnknown {
+		point.StorageEngine = dataEngine
+	} else if binaryEngine != validator.EngineUnknown {
+		point.StorageEngine = binaryEngine
+	}
 	if err := point.save(); err != nil {
 		return fail(err)
 	}
@@ -165,7 +174,11 @@ func (p RestorePoint) BinaryDescription() string {
 		}
 		return value
 	}
-	return fmt.Sprintf("znnd version: %s\nCommit hash: %s\nSHA-256: %s", available(p.BinaryVersion), available(p.BinaryCommit), available(p.BinarySHA256))
+	desc := fmt.Sprintf("znnd version: %s\nCommit hash: %s\nSHA-256: %s", available(p.BinaryVersion), available(p.BinaryCommit), available(p.BinarySHA256))
+	if p.BinaryValidator != validator.KindUnknown || p.StorageEngine != validator.EngineUnknown {
+		desc += fmt.Sprintf("\nValidator: %s (storage: %s)", available(string(p.BinaryValidator)), available(string(p.StorageEngine)))
+	}
+	return desc
 }
 
 func RunRestorePoint(cfg config.Config, label string) (string, error) {

@@ -50,15 +50,17 @@ type Setting struct {
 	Reserved string
 }
 
-// Schema is every key go-zenon reads from config.json, with its default
-// (node/defaults.go, p2p/config.go). Producer keys are reserved for
-// `nomctl pillar setup`.
+// Schema is every key go-zenon and go-zenon-v1 read from config.json, with its
+// default (node/defaults.go, p2p/config.go, go-zenon-v1 internal/node/config.go).
+// Producer keys are reserved for `nomctl pillar setup`.
 var Schema = []Setting{
 	{Key: "Name", Kind: String, Default: "znn-node", Help: "node name shown to peers"},
-	{Key: "LogLevel", Kind: String, Default: "info", Help: "debug, info, warn, error or crit"},
+	{Key: "LogLevel", Kind: String, Default: "info", Help: "trace, debug, info, warn, error or crit"},
 	{Key: "DataPath", Kind: String, Default: "", Help: "data directory (default ~/.znn); leave unset"},
 	{Key: "WalletPath", Kind: String, Default: "", Help: "wallet directory (default <DataPath>/wallet)"},
 	{Key: "GenesisFile", Kind: String, Default: "", Help: "absolute path to a genesis file (embedded when unset)"},
+	{Key: "SharedCacheBytes", Kind: Int, Default: 167772160, Help: "Pebble shared block cache size in bytes (go-zenon-v1; 0 uses default 160 MiB)"},
+	{Key: "HotCacheBytes", Kind: Int, Default: 33554432, Help: "hot state cache size in bytes (go-zenon-v1; 0 uses default 32 MiB)"},
 	{Key: "RPC.EnableHTTP", Kind: Bool, Default: true, Help: "serve JSON-RPC over HTTP"},
 	{Key: "RPC.EnableWS", Kind: Bool, Default: true, Help: "serve JSON-RPC over WebSocket"},
 	{Key: "RPC.HTTPHost", Kind: String, Default: "0.0.0.0", Help: "HTTP bind address; 127.0.0.1 keeps it local"},
@@ -69,13 +71,24 @@ var Schema = []Setting{
 	{Key: "RPC.HTTPVirtualHosts", Kind: StringList, Default: []string{}, Help: "allowed Host headers"},
 	{Key: "RPC.HTTPCors", Kind: StringList, Default: []string{"*"}, Help: "allowed CORS origins"},
 	{Key: "RPC.WSOrigins", Kind: StringList, Default: []string{"*"}, Help: "allowed WebSocket origins"},
+	{Key: "RPC.MaxSubscriptionsPerConn", Kind: Int, Default: 64, Help: "maximum WebSocket subscriptions per connection (go-zenon-v1)"},
+	{Key: "RPC.MaxSubscriptions", Kind: Int, Default: 4096, Help: "maximum total WebSocket subscriptions (go-zenon-v1)"},
+	{Key: "RPC.MaxWSConnectionsPerIP", Kind: Int, Default: 0, Help: "maximum WebSocket connections per client IP; 0 disables limit (go-zenon-v1)"},
+	{Key: "RPC.MaxConcurrentHTTPRequests", Kind: Int, Default: 256, Help: "maximum concurrent HTTP RPC requests (go-zenon-v1)"},
+	{Key: "RPC.MaxConcurrentWSRequests", Kind: Int, Default: 256, Help: "maximum concurrent WebSocket RPC requests (go-zenon-v1)"},
+	{Key: "RPC.MaxHTTPConnections", Kind: Int, Default: 1024, Help: "maximum concurrent HTTP TCP connections (go-zenon-v1)"},
+	{Key: "RPC.MaxWSConnections", Kind: Int, Default: 1024, Help: "maximum concurrent WebSocket TCP connections (go-zenon-v1)"},
 	{Key: "Net.ListenHost", Kind: String, Default: "0.0.0.0", Help: "P2P bind address"},
 	{Key: "Net.ListenPort", Kind: Int, Default: 35995, Help: "P2P port; must be reachable from the Internet"},
+	{Key: "Net.P2PBackend", Kind: String, Default: "", Help: "P2P transport backend: empty/auto, legacy, or libp2p (go-zenon-v1)"},
 	{Key: "Net.MinPeers", Kind: Int, Default: 8, Help: "peers to keep dialing towards"},
 	{Key: "Net.MinConnectedPeers", Kind: Int, Default: 16, Help: "connected peers before the node stops dialing"},
 	{Key: "Net.MaxPeers", Kind: Int, Default: 60, Help: "maximum peers"},
 	{Key: "Net.MaxPendingPeers", Kind: Int, Default: 10, Help: "maximum handshakes in progress"},
-	{Key: "Net.Seeders", Kind: StringList, Default: []string{}, Help: "seed nodes (enode URLs); empty uses go-zenon's list"},
+	{Key: "Net.Seeders", Kind: StringList, Default: []string{}, Help: "seed nodes (enode URLs); empty uses the node's default list"},
+	{Key: "Net.BootstrapPeers", Kind: StringList, Default: []string{}, Help: "libp2p bootstrap multiaddrs (go-zenon-v1)"},
+	{Key: "Net.NATPortMap", Kind: Bool, Default: false, Help: "attempt UPnP/NAT-PMP port mapping (go-zenon-v1)"},
+	{Key: "Net.PeerstoreDir", Kind: String, Default: "", Help: "persistent peerstore directory; empty string disables persistence (go-zenon-v1)"},
 	{Key: "Producer.Address", Kind: String, Reserved: "pillar setup"},
 	{Key: "Producer.Index", Kind: Int, Reserved: "pillar setup"},
 	{Key: "Producer.KeyFilePath", Kind: String, Reserved: "pillar setup"},
@@ -99,8 +112,11 @@ const ReservedPrefix = "Producer."
 // IsReserved reports whether key is under the reserved section.
 func IsReserved(key string) bool { return key == "Producer" || strings.HasPrefix(key, ReservedPrefix) }
 
-// LogLevels go-zenon accepts.
-var LogLevels = []string{"debug", "dbug", "info", "warn", "error", "eror", "crit"}
+// LogLevels go-zenon and go-zenon-v1 accept.
+var LogLevels = []string{"trace", "debug", "dbug", "info", "warn", "error", "eror", "crit"}
+
+// P2PBackends go-zenon-v1 accepts for Net.P2PBackend.
+var P2PBackends = []string{"", "auto", "legacy", "libp2p"}
 
 // Document is a parsed config.json. Sections are kept as raw JSON so
 // anything nomctl does not know is written back unchanged.
@@ -362,7 +378,7 @@ func checkValue(s Setting, v any, d *Document) error {
 			if n < 1 || n > 65535 {
 				return fmt.Errorf("%s must be a port between 1 and 65535", s.Key)
 			}
-		case strings.HasPrefix(s.Key, "Net.") || s.Key == "Producer.Index":
+		case strings.HasPrefix(s.Key, "Net.") || strings.HasPrefix(s.Key, "RPC.Max") || s.Key == "Producer.Index" || s.Key == "SharedCacheBytes" || s.Key == "HotCacheBytes":
 			if n < 0 {
 				return fmt.Errorf("%s must not be negative", s.Key)
 			}
@@ -389,6 +405,12 @@ func checkValue(s Setting, v any, d *Document) error {
 			}
 			if !found {
 				return fmt.Errorf("LogLevel must be one of %s", strings.Join(LogLevels, ", "))
+			}
+		case "Net.P2PBackend":
+			switch strings.ToLower(strings.TrimSpace(str)) {
+			case "", "auto", "legacy", "libp2p":
+			default:
+				return fmt.Errorf("Net.P2PBackend must be one of auto, legacy, libp2p (or empty)")
 			}
 		case "RPC.HTTPHost", "RPC.WSHost", "Net.ListenHost":
 			if strings.TrimSpace(str) == "" {

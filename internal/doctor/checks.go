@@ -120,8 +120,8 @@ var signatures = []struct {
 	{"log_fds", "Open-file limit reached", "Inspect the service LimitNOFILE setting and process open-file count with nomctl status.", []string{"too many open files"}},
 	{"log_memory", "Memory exhaustion or forced kill", "Inspect memory pressure and the kernel journal; collect nomctl support-bundle before making changes.", []string{"out of memory", "oom-kill", "oom_kill", "status=9/kill"}},
 	{"log_disk", "Filesystem allocation failed", "Check free space and inodes (df -h and df -i); review backup storage or grow the disk.", []string{"no space left on device"}},
-	{"log_database", "Possible database damage", "Collect a support bundle and inspect the error. Review verified recovery options before any restore or resync.", []string{"corruption", "corrupted", "corrupt", "leveldb: error", "leveldb: manifest"}},
-	{"log_crash", "Crash or fatal error", "Inspect nomctl logs and collect nomctl support-bundle --watch if failures repeat.", []string{"panic:", "fatal error:", "segmentation fault", "deadlock"}},
+	{"log_database", "Possible database damage", "Collect a support bundle and inspect the error. Review verified recovery options before any restore or resync.", []string{"corruption", "corrupted", "corrupt", "leveldb: error", "leveldb: manifest", "pebble error", "pebble fatal", "canonical state uncertain"}},
+	{"log_crash", "Crash or fatal error", "Inspect nomctl logs and collect nomctl support-bundle --watch if failures repeat.", []string{"panic:", "fatal error:", "segmentation fault", "deadlock", "unknown active spork"}},
 }
 
 func logChecks(log string, err error) []Check {

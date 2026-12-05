@@ -142,8 +142,11 @@ func TestVarsCoverEveryField(t *testing.T) {
 		}
 		names[v.Name] = true
 	}
-	if len(names) != 34 {
-		t.Errorf("expected 34 documented variables, got %d", len(names))
+	if len(names) != 35 {
+		t.Errorf("expected 35 documented variables, got %d", len(names))
+	}
+	if !names["NOMCTL_V1_RELEASE_REPO"] {
+		t.Error("missing NOMCTL_V1_RELEASE_REPO in Vars()")
 	}
 }
 

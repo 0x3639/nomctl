@@ -167,7 +167,7 @@ When omitted on a terminal, an interactive picker is shown.`,
 var resyncCmd = &cobra.Command{
 	Use:   "resync",
 	Short: "Wipe chain data and resync from genesis (keeps wallet and config)",
-	Long: `Stops the node if running, deletes the network, nom, consensus and log
+	Long: `Stops the node if running, deletes the network, nom, consensus, cache and log
 directories under the data directory, then starts the node again if it was
 running. The wallet and config.json are preserved.
 

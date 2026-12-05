@@ -13,7 +13,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/0x3639/nomctl/internal/backup"
 	"github.com/0x3639/nomctl/internal/metrics"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 type Digest struct {
@@ -23,16 +25,22 @@ type Digest struct {
 }
 
 type Identity struct {
-	Version   string `json:"rpc_version,omitempty"`
-	Commit    string `json:"rpc_commit,omitempty"`
-	Installed Digest `json:"installed"`
-	Running   Digest `json:"running"`
+	Version       string           `json:"rpc_version,omitempty"`
+	Commit        string           `json:"rpc_commit,omitempty"`
+	Validator     validator.Kind   `json:"validator,omitempty"`
+	StorageEngine validator.Engine `json:"storage_engine,omitempty"`
+	Installed     Digest           `json:"installed"`
+	Running       Digest           `json:"running"`
 }
 
 func collectIdentity(ctx context.Context, installed, proc string, svc metrics.ServiceSample, n metrics.NodeSample) Identity {
 	ctx, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
 	i := Identity{Version: clean(n.Version), Commit: clean(n.Commit), Installed: digest(ctx, installed)}
+	if _, _, kind, engine := backup.BinaryIdentity(installed); kind != validator.KindUnknown {
+		i.Validator = kind
+		i.StorageEngine = engine
+	}
 	if svc.MainPID <= 0 {
 		i.Running.Error = "no running service process was observed"
 		return i

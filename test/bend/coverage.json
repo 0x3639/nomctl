@@ -148,7 +148,7 @@
       "paths": [
         "internal/bootstrap/**"
       ],
-      "contract": "Verify downloads and archive scope before downtime; recover previous data on install failure.",
+      "contract": "Verify downloads, archive scope and storage-engine compatibility before downtime; recover previous data on install failure.",
       "laws": [
         "archive_accepts_valid",
         "archive_requires_allowed",
@@ -159,7 +159,9 @@
         "change_requires_recoverable",
         "change_requires_stopped",
         "change_requires_validated",
-        "failed_commit_preserves_old"
+        "failed_commit_preserves_old",
+        "leveldb_rejects_pebble_data_only",
+        "pebble_rejects_non_pebble_data_only"
       ],
       "evidence": [
         {
@@ -170,6 +172,11 @@
         {
           "file": "internal/bootstrap/bootstrap_test.go",
           "test": "TestRunRollsBackWhenInstallFails",
+          "module": "main"
+        },
+        {
+          "file": "internal/bootstrap/bootstrap_test.go",
+          "test": "TestRunRefusesIncompatibleStorageEngineBeforeStopping",
           "module": "main"
         }
       ],
@@ -219,9 +226,10 @@
       "paths": [
         "internal/deploy/**"
       ],
-      "contract": "Complete a source build before stopping the service; quote configured paths.",
+      "contract": "Complete a source build before stopping the service; quote configured paths; refuse incompatible storage-engine overwrites.",
       "laws": [
-        "change_requires_validated"
+        "change_requires_validated",
+        "pebble_switch_requires_resync"
       ],
       "evidence": [
         {
@@ -232,6 +240,11 @@
         {
           "file": "internal/deploy/deploy_test.go",
           "test": "TestUnitFileQuotesConfiguredPaths",
+          "module": "main"
+        },
+        {
+          "file": "internal/deploy/deploy_test.go",
+          "test": "TestGoZenonV1SourceDefaultsAndEngineGuard",
           "module": "main"
         }
       ],
@@ -610,14 +623,18 @@
       "paths": [
         "internal/nodeupgrade/**"
       ],
-      "contract": "Verify release identity and checksums, build before downtime, confirm stop and keep matching recovery material.",
+      "contract": "Verify release identity and checksums, enforce storage-engine resync gates, build before downtime, confirm stop and keep matching recovery material.",
       "laws": [
         "change_accepts_valid",
         "change_requires_locked",
         "change_requires_recoverable",
         "change_requires_stopped",
         "change_requires_validated",
-        "publication_requires_verified"
+        "engine_switch_requires_resync_approval",
+        "pebble_switch_requires_resync",
+        "publication_requires_verified",
+        "same_engine_upgrade_needs_no_resync",
+        "upgrade_requires_restore_point"
       ],
       "evidence": [
         {
@@ -643,6 +660,31 @@
         {
           "file": "internal/nodeupgrade/source_test.go",
           "test": "TestSourceUpgradeBuildsBeforeDowntime",
+          "module": "main"
+        },
+        {
+          "file": "internal/nodeupgrade/v1_test.go",
+          "test": "TestV1FetchChecksumAndOptionalGPG",
+          "module": "main"
+        },
+        {
+          "file": "internal/nodeupgrade/v1_test.go",
+          "test": "TestUpgradeEngineSwitchRequiresResyncBeforeStopping",
+          "module": "main"
+        },
+        {
+          "file": "internal/nodeupgrade/v1_test.go",
+          "test": "TestUpgradeEngineSwitchWipesChainAndPreservesWalletAndRestorePoint",
+          "module": "main"
+        },
+        {
+          "file": "internal/nodeupgrade/v1_test.go",
+          "test": "TestUpgradeSamePebbleEnginePreservesChainDataWithoutResync",
+          "module": "main"
+        },
+        {
+          "file": "internal/nodeupgrade/v1_test.go",
+          "test": "TestDeployReleaseFreshAndGuards",
           "module": "main"
         }
       ],
@@ -888,7 +930,7 @@
       "paths": [
         "internal/restore/**"
       ],
-      "contract": "Validate hostile archives before stopping services; restore a matching pair or preserve rollback material.",
+      "contract": "Validate hostile archives and storage-engine compatibility before stopping services; restore a matching pair or preserve rollback material.",
       "laws": [
         "archive_accepts_valid",
         "archive_requires_allowed",
@@ -899,7 +941,9 @@
         "change_requires_recoverable",
         "change_requires_stopped",
         "change_requires_validated",
-        "failed_commit_preserves_old"
+        "failed_commit_preserves_old",
+        "leveldb_rejects_pebble_data_only",
+        "pebble_rejects_non_pebble_data_only"
       ],
       "evidence": [
         {
@@ -915,6 +959,11 @@
         {
           "file": "internal/restore/point_test.go",
           "test": "TestRestorePointRestoresMatchingPairOrRollsBack",
+          "module": "main"
+        },
+        {
+          "file": "internal/restore/point_test.go",
+          "test": "TestDataOnlyRestoreRefusesStorageEngineMismatchBeforeStopping",
           "module": "main"
         }
       ],
@@ -1117,6 +1166,49 @@
       ]
     },
     {
+      "area": "validator",
+      "paths": [
+        "internal/validator/**"
+      ],
+      "contract": "Identify go-zenon vs go-zenon-v1 binaries and goleveldb vs Pebble v2 storage; reject incompatible data-only restores and unapproved cross-engine switches.",
+      "laws": [
+        "engine_switch_requires_resync_approval",
+        "leveldb_rejects_pebble_data_only",
+        "matching_storage_accepted",
+        "pebble_rejects_non_pebble_data_only",
+        "pebble_switch_requires_resync",
+        "same_engine_upgrade_needs_no_resync",
+        "storage_mismatch_rejected",
+        "unknown_storage_rejected",
+        "upgrade_requires_restore_point"
+      ],
+      "evidence": [
+        {
+          "file": "internal/validator/validator_test.go",
+          "test": "TestParseKindAndRepo",
+          "module": "main"
+        },
+        {
+          "file": "internal/validator/validator_test.go",
+          "test": "TestDetectBuildInfoAndVersionOutput",
+          "module": "main"
+        },
+        {
+          "file": "internal/validator/validator_test.go",
+          "test": "TestDetectDataDirAndArchiveEntries",
+          "module": "main"
+        },
+        {
+          "file": "internal/validator/validator_test.go",
+          "test": "TestStorageCompatibilityAndResyncPolicy",
+          "module": "main"
+        }
+      ],
+      "go_packages": [
+        "internal/validator"
+      ]
+    },
+    {
       "area": "walletbackup",
       "paths": [
         "internal/walletbackup/**"
@@ -1205,6 +1297,16 @@
         {
           "file": "cmd/orchestrator_test.go",
           "test": "TestOrchestratorTemplateFlagsAndList",
+          "module": "main"
+        },
+        {
+          "file": "cmd/upgrade_node_test.go",
+          "test": "TestNodeUpgradeFlags",
+          "module": "main"
+        },
+        {
+          "file": "cmd/upgrade_node_test.go",
+          "test": "TestDeployAndPillarV1BetaFlags",
           "module": "main"
         }
       ],
@@ -1514,7 +1616,16 @@
         "orchestrator_sync_preserves_config",
         "orchestrator_sync_preserves_tss",
         "orchestrator_sync_preserves_producer",
-        "orchestrator_sync_preserves_other"
+        "orchestrator_sync_preserves_other",
+        "storage_mismatch_rejected",
+        "unknown_storage_rejected",
+        "matching_storage_accepted",
+        "pebble_rejects_non_pebble_data_only",
+        "leveldb_rejects_pebble_data_only",
+        "pebble_switch_requires_resync",
+        "same_engine_upgrade_needs_no_resync",
+        "engine_switch_requires_resync_approval",
+        "upgrade_requires_restore_point"
       ],
       "evidence": [
         {
@@ -1550,6 +1661,11 @@
         {
           "file": "test/bend/contract_test.go",
           "test": "TestBendOrchestratorSyncScope",
+          "module": "main"
+        },
+        {
+          "file": "test/bend/contract_test.go",
+          "test": "TestBendStoragePolicy",
           "module": "main"
         }
       ],

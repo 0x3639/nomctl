@@ -29,7 +29,13 @@ This downloads the release for your architecture, verifies its checksum and inst
 sudo nomctl pillar deploy
 ```
 
-Or run `sudo nomctl` and choose **Install & upgrade › Deploy a Pillar**. Either way nomctl:
+Or run `sudo nomctl` and choose **Install & upgrade › Deploy a Pillar**. By default this deploys stable official `go-zenon` `master`. To explicitly opt into the early beta `go-zenon-v1` release on a fresh Pillar test server (not recommended for production Pillar keys without independent review and verified cold backups):
+
+```bash
+sudo nomctl pillar deploy --v1-beta [--version v0.1.0-rc1] [--yes]
+```
+
+With the default `go-zenon` path, nomctl:
 
 1. runs the pre-flight checks (cores, memory, time sync, connectivity);
 2. installs `git`, `make` and `gcc` if missing and a Go toolchain under `/opt/nomctl/go`;

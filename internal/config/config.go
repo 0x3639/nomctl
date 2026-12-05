@@ -19,11 +19,13 @@ const EnvPrefix = "NOMCTL_"
 
 // Defaults mirrored from lib/config.sh of hypercore-one/deployment.
 const (
-	DefaultRepoURL     = "https://github.com/zenon-network/go-zenon.git"
-	DefaultBranchName  = "master"
-	DefaultBinaryName  = "znnd"
-	DefaultServiceName = "go-zenon"
-	DefaultGoVersion   = "1.23.0"
+	DefaultRepoURL       = "https://github.com/zenon-network/go-zenon.git"
+	DefaultBranchName    = "master"
+	DefaultBinaryName    = "znnd"
+	DefaultServiceName   = "go-zenon"
+	DefaultGoVersion     = "1.23.0"
+	DefaultV1GoVersion   = "1.26.0"
+	DefaultV1ReleaseRepo = "0x3639/go-zenon-v1"
 
 	DefaultInstallDir = "/usr/local/bin"
 	DefaultZnnDir     = "/root/.znn"
@@ -84,6 +86,9 @@ type Config struct {
 	// ReleaseRepo is the GitHub repository nomctl upgrades itself from.
 	// Env: NOMCTL_REPO.
 	ReleaseRepo string
+	// V1ReleaseRepo is the GitHub repository go-zenon-v1 beta releases are
+	// fetched from. Env: NOMCTL_V1_RELEASE_REPO.
+	V1ReleaseRepo string
 	// GitHubToken grants read access to private node releases. Never logged.
 	// Env: NOMCTL_GITHUB_TOKEN.
 	GitHubToken string
@@ -163,6 +168,7 @@ func Default() Config {
 		GrafanaAdminPassword:  DefaultGrafanaAdminPassword,
 		GrafanaHTTPAddr:       DefaultGrafanaHTTPAddr,
 		ReleaseRepo:           DefaultReleaseRepo,
+		V1ReleaseRepo:         DefaultV1ReleaseRepo,
 		BootstrapURL:          DefaultBootstrapURL,
 		RPCTimeout:            DefaultRPCTimeout,
 		OrchestratorService:   DefaultOrchestratorService,
@@ -250,6 +256,7 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 	str("GO_VERSION", &c.GoVersion)
 	str("PILLAR_NAME", &c.PillarName)
 	str("REPO", &c.ReleaseRepo)
+	str("V1_RELEASE_REPO", &c.V1ReleaseRepo)
 	str("GITHUB_TOKEN", &c.GitHubToken)
 	boolean("UPDATE_CHECK", &c.UpdateCheck)
 	str("BOOTSTRAP_URL", &c.BootstrapURL)
@@ -383,6 +390,7 @@ func Vars() []Var {
 		{"NOMCTL_PILLAR_NAME", "(unset)", "Pillar name for status/top production stats (alerts config takes precedence)"},
 		{"NOMCTL_GITHUB_TOKEN", "(unset)", "GitHub token with Contents read access for private go-zenon-releases upgrades"},
 		{"NOMCTL_REPO", DefaultReleaseRepo, "GitHub repository nomctl upgrade downloads releases from"},
+		{"NOMCTL_V1_RELEASE_REPO", DefaultV1ReleaseRepo, "GitHub repository go-zenon-v1 beta releases are downloaded from"},
 		{"NOMCTL_UPDATE_CHECK", "true", "Check GitHub for newer nomctl and go-zenon in status/top (cached 1h)"},
 		{"NOMCTL_BOOTSTRAP_URL", DefaultBootstrapURL, "Snapshot for nomctl bootstrap (.zip with a .hash sidecar next to it)"},
 		{"NOMCTL_RPC_TIMEOUT", DefaultRPCTimeout.String(), "Per-call timeout for the node's JSON-RPC (raise on slow disks)"},

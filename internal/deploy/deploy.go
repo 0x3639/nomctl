@@ -20,20 +20,40 @@ import (
 	"github.com/0x3639/nomctl/internal/logx"
 	"github.com/0x3639/nomctl/internal/service"
 	"github.com/0x3639/nomctl/internal/ui"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 // OfficialRepoURL and OfficialBranch are what a Pillar builds: the
 // zenon-network repository's master, regardless of NOMCTL_REPO_URL and
 // NOMCTL_BRANCH_NAME, which stay for test nodes.
 const (
-	OfficialRepoURL = "https://github.com/zenon-network/go-zenon.git"
-	OfficialBranch  = "master"
+	OfficialRepoURL = validator.GoZenonRepoURL
+	OfficialBranch  = validator.GoZenonBranch
 )
 
 // RepoChoices lists the repositories offered by the interactive deploy menu.
 var RepoChoices = []struct{ Label, URL string }{
-	{"zenon-network", "https://github.com/zenon-network/go-zenon.git"},
+	{"zenon-network", validator.GoZenonRepoURL},
 	{"hypercore-one", "https://github.com/hypercore-one/go-zenon.git"},
+	{"go-zenon-v1 (early beta)", validator.GoZenonV1RepoURL},
+}
+
+// GoVersionForRepo returns the Go toolchain version to use when building
+// repoURL from source. An explicit non-default NOMCTL_GO_VERSION always wins;
+// otherwise go-zenon-v1 automatically selects Go 1.26.0.
+func GoVersionForRepo(cfg config.Config, repoURL string) string {
+	if cfg.GoVersion == config.DefaultGoVersion && validator.KindForRepo(repoURL) == validator.KindGoZenonV1 {
+		return config.DefaultV1GoVersion
+	}
+	return cfg.GoVersion
+}
+
+// DefaultBranchForRepo returns the default branch for repoURL when branch is empty.
+func DefaultBranchForRepo(cfg config.Config, repoURL string) string {
+	if validator.KindForRepo(repoURL) == validator.KindGoZenonV1 && cfg.BranchName == config.DefaultBranchName {
+		return validator.GoZenonV1Branch
+	}
+	return cfg.BranchName
 }
 
 // Run performs the full deploy: dependencies, Go, clone+build, service, start.
@@ -42,27 +62,35 @@ func Run(cfg config.Config, repoURL, branch string) error {
 		repoURL = cfg.RepoURL
 	}
 	if branch == "" {
-		branch = cfg.BranchName
+		branch = DefaultBranchForRepo(cfg, repoURL)
 	}
-	if err := os.MkdirAll(cfg.WorkDir, 0o755); err != nil {
+	if targetKind := validator.KindForRepo(repoURL); targetKind != validator.KindUnknown {
+		if dataEngine, hasChainData := validator.DetectDataDir(cfg.ZnnDir); validator.UpgradeNeedsResync(dataEngine, targetKind.Engine(), hasChainData) {
+			return fmt.Errorf("existing chain data in %s (%s) is incompatible with %s (%s); use 'sudo nomctl upgrade-node' to create a protected restore point before switching and resyncing",
+				cfg.ZnnDir, dataEngine, targetKind, targetKind.Engine())
+		}
+	}
+	buildCfg := cfg
+	buildCfg.GoVersion = GoVersionForRepo(cfg, repoURL)
+	if err := os.MkdirAll(buildCfg.WorkDir, 0o755); err != nil {
 		return fmt.Errorf("create work dir: %w", err)
 	}
 	if err := ui.Step("Installing system dependencies...", InstallDependencies); err != nil {
 		return fmt.Errorf("failed to install system dependencies: %w", err)
 	}
-	if err := ui.Step("Installing Go...", func() error { return InstallGo(cfg) }); err != nil {
+	if err := ui.Step("Installing Go...", func() error { return InstallGo(buildCfg) }); err != nil {
 		return fmt.Errorf("failed to install Go: %w", err)
 	}
-	if err := CloneAndBuild(cfg, repoURL, branch); err != nil {
+	if err := CloneAndBuild(buildCfg, repoURL, branch); err != nil {
 		return fmt.Errorf("failed to build binary: %w", err)
 	}
-	if err := ui.Step("Configuring service...", func() error { return CreateService(cfg) }); err != nil {
+	if err := ui.Step("Configuring service...", func() error { return CreateService(buildCfg) }); err != nil {
 		return fmt.Errorf("failed to configure service: %w", err)
 	}
-	if err := ui.Step("Starting "+cfg.ServiceName+" service...", func() error { return service.Start(cfg.ServiceName) }); err != nil {
-		return fmt.Errorf("failed to start %s service: %w", cfg.ServiceName, err)
+	if err := ui.Step("Starting "+buildCfg.ServiceName+" service...", func() error { return service.Start(buildCfg.ServiceName) }); err != nil {
+		return fmt.Errorf("failed to start %s service: %w", buildCfg.ServiceName, err)
 	}
-	logx.Success(cfg.ServiceName + " service started successfully")
+	logx.Success(buildCfg.ServiceName + " service started successfully")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, ui.StyleAccent.Bold(true).Render("# Welcome Home 👽"))
 	fmt.Fprintln(os.Stderr)
@@ -155,23 +183,31 @@ func ListBranches(repoURL string) ([]string, error) {
 	return branches, nil
 }
 
-// ParseBranches parses `git ls-remote --heads` output, placing master first.
+// ParseBranches parses `git ls-remote --heads` output, placing master/main first.
 func ParseBranches(out string) []string {
 	var branches []string
 	hasMaster := false
+	hasMain := false
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
 		}
 		name := strings.TrimPrefix(fields[1], "refs/heads/")
-		if name == "master" {
+		switch name {
+		case "master":
 			hasMaster = true
+			continue
+		case "main":
+			hasMain = true
 			continue
 		}
 		branches = append(branches, name)
 	}
 	sort.Strings(branches)
+	if hasMain {
+		branches = append([]string{"main"}, branches...)
+	}
 	if hasMaster {
 		branches = append([]string{"master"}, branches...)
 	}
@@ -222,7 +258,7 @@ SuccessExitStatus=SIGKILL 9
 ExecStart=:%[2]s --data %[3]s
 KillMode=control-group
 Restart=on-failure
-TimeoutStopSec=10s
+TimeoutStopSec=30s
 TimeoutStartSec=10s
 [Install]
 WantedBy=multi-user.target

@@ -10,6 +10,7 @@ import (
 	"github.com/0x3639/nomctl/internal/config"
 	"github.com/0x3639/nomctl/internal/doctor"
 	"github.com/0x3639/nomctl/internal/health"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 var observeChange = health.Observe
@@ -40,7 +41,11 @@ func WithHealth(cfg config.Config, archive string) error {
 	if err := Verify(archive); err != nil {
 		return err
 	}
-	if _, err := Inspect(archive); err != nil {
+	manifest, err := Inspect(archive)
+	if err != nil {
+		return err
+	}
+	if err := checkDataOnlyCompatibility(cfg, manifest.StorageEngine); err != nil {
 		return err
 	}
 	expected, err := backup.SHA256File(cfg.BinaryPath())
@@ -61,8 +66,18 @@ func PointWithHealth(cfg config.Config, id string, opts RestorePointOptions) err
 	if err := Verify(p.ArchivePath()); err != nil {
 		return err
 	}
-	if _, err := Inspect(p.ArchivePath()); err != nil {
+	manifest, err := Inspect(p.ArchivePath())
+	if err != nil {
 		return err
+	}
+	if opts.DataOnly {
+		dataEngine := manifest.StorageEngine
+		if dataEngine == validator.EngineUnknown {
+			dataEngine = p.StorageEngine
+		}
+		if err := checkDataOnlyCompatibility(cfg, dataEngine); err != nil {
+			return err
+		}
 	}
 	if !opts.DataOnly {
 		if err := backup.VerifyRestorePointBinary(p); err != nil {

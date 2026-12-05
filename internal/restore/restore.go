@@ -19,6 +19,7 @@ import (
 	"github.com/0x3639/nomctl/internal/logx"
 	"github.com/0x3639/nomctl/internal/service"
 	"github.com/0x3639/nomctl/internal/ui"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 // Resolve turns a --file argument into an archive path. Anything containing
@@ -132,10 +133,25 @@ func MoveBack(cfg config.Config, moved map[string]string) error {
 
 // Hooks so tests can stub the host.
 var (
-	stopService  = service.Stop
-	startService = service.Start
-	installDir   = os.Rename
+	stopService           = service.Stop
+	startService          = service.Start
+	installDir            = os.Rename
+	detectInstalledEngine = func(cfg config.Config) (validator.Kind, validator.Engine) {
+		_, _, kind, engine := backup.BinaryIdentity(cfg.BinaryPath())
+		return kind, engine
+	}
 )
+
+// checkDataOnlyCompatibility verifies that a data-only archive can be opened by
+// the currently installed node binary before any service is stopped.
+func checkDataOnlyCompatibility(cfg config.Config, archiveEngine validator.Engine) error {
+	installedKind, installedEngine := detectInstalledEngine(cfg)
+	if validator.DataOnlyAllowed(installedEngine, archiveEngine) {
+		return nil
+	}
+	return fmt.Errorf("storage engine mismatch: installed %s uses %s, but backup holds %s chain data (restore with the matching binary via 'nomctl restore point', or select a %s backup)",
+		installedKind, installedEngine, archiveEngine, installedEngine)
+}
 
 // Run restores archive into the node data directory: verify the hash,
 // inspect every entry, extract into a private staging directory while the
@@ -143,10 +159,10 @@ var (
 // staged ones into place and start. A failure after the stop puts the
 // previous data back.
 func Run(cfg config.Config, archive string) error {
-	return run(cfg, archive, false, nil)
+	return run(cfg, archive, false, nil, validator.EngineUnknown)
 }
 
-func run(cfg config.Config, archive string, point bool, binary *pointBinary) error {
+func run(cfg config.Config, archive string, point bool, binary *pointBinary, recordedEngine validator.Engine) error {
 	if binary == nil {
 		slog.Info("Restoring chain data only; keeping the installed znnd unchanged.")
 	} else {
@@ -162,6 +178,15 @@ func run(cfg config.Config, archive string, point bool, binary *pointBinary) err
 	manifest, err := Inspect(archive)
 	if err != nil {
 		return err
+	}
+	if binary == nil {
+		dataEngine := manifest.StorageEngine
+		if dataEngine == validator.EngineUnknown {
+			dataEngine = recordedEngine
+		}
+		if err := checkDataOnlyCompatibility(cfg, dataEngine); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(cfg.ZnnDir, 0o755); err != nil {
 		return err

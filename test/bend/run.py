@@ -141,6 +141,15 @@ def vector_inputs():
         add("config", [present, value, fallback], f"M.effective({configured}, {fallback}n)")
     for i, path in enumerate(["OrchEvents", "OrchQueues", "OrchConfig", "OrchTss", "OrchProducer", "OrchVotes", "OrchOther"]):
         add("orchestrator_sync", [i], f"M.orchestrator_sync_path(M.{path}{{}})", True)
+    engines = ["LevelDB", "Pebble", "UnknownEngine"]
+    for i, b in enumerate(engines):
+        for j, d in enumerate(engines):
+            add("storage_compat", [i, j], f"M.data_compatible(M.{b}{{}}, M.{d}{{}})", True)
+            add("data_only_allowed", [i, j], f"M.data_only_allowed(M.{b}{{}}, M.{d}{{}})", True)
+            for k, has_data in enumerate([False, True]):
+                add("upgrade_resync", [i, j, k], f"M.upgrade_needs_resync(M.{b}{{}}, M.{d}{{}}, {has_data}{{}})", True)
+    for nr, ra, rp in itertools.product([0, 1], [0, 1], [0, 1]):
+        add("upgrade_allowed", [nr, ra, rp], f"M.upgrade_allowed({bool(nr)}{{}}, {bool(ra)}{{}}, {bool(rp)}{{}})", True)
     return cases
 
 
@@ -186,6 +195,7 @@ def model_mutations(work):
         ("retention", "case 1n+n 0n: 1n+n", "case 1n+n 0n: n", "pruning_zero_keeps_nothing"),
         ("redaction", "case Secret{value}: Redacted{}", "case Secret{value}: Secret{value}", "secrets_are_redacted"),
         ("alert-budget", "case Rule{} _ _: bounded", "case Rule{} _ _: True{}", "oversized_alert_is_rejected"),
+        ("engine-switch", "case True{}: restore_point_ready && resync_approved", "case True{}: restore_point_ready", "engine_switch_requires_resync_approval"),
     ]
     source = (ROOT / "test/bend/model.bend").read_text()
     for name, old, new, law in faults:
@@ -230,8 +240,9 @@ def implementation_mutations(work, vector_env):
         ("service", "internal/service/service.go", "return s == Inactive || s == Failed || s == NotFound", "return true", "TestBendServiceStates"),
         ("retention", "internal/backup/backup.go", "return sorted[keep:]", "return sorted", "TestBendRetention"),
         ("alert", "internal/alertproto/proto.go", 'if _, ok := Lookup(a.Alert); !ok && !Events[a.Alert] {\n\t\treturn false', 'if _, ok := Lookup(a.Alert); !ok && !Events[a.Alert] {\n\t\treturn true', "TestBendAlertValidation"),
-        ("wallet", "internal/resync/resync.go", 'var Dirs = []string{"network", "nom", "consensus", "log"}', 'var Dirs = []string{"network", "nom", "consensus", "log", "wallet"}', "TestBendDataScope"),
+        ("wallet", "internal/resync/resync.go", 'var Dirs = []string{"network", "nom", "consensus", "cache", "log"}', 'var Dirs = []string{"network", "nom", "consensus", "cache", "log", "wallet"}', "TestBendDataScope"),
         ("orchestrator_sync", "internal/orchestrator/orchestrator.go", 'var SyncDirs = []string{"events", "queues"}', 'var SyncDirs = []string{"events", "queues", "tss"}', "TestBendOrchestratorSyncScope"),
+        ("storage_guard", "internal/validator/validator.go", "return dataEngine == EnginePebble", "return true", "TestBendStoragePolicy"),
     ]
     for name, source_path, old, new, test in faults:
         source = (ROOT / source_path).read_text()

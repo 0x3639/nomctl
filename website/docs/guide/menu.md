@@ -55,9 +55,11 @@ hash sidecar verifies download integrity; it does not authenticate the publisher
 |---|---|
 | Migrate to a new device | [Migration](/guide/migration): preview, transfer/resume, status, explicit handoff, or return to the original |
 | Deploy a node from source | [Deploy](/guide/deploy), with repository and branch pickers |
-| Deploy a Pillar | [Pillar deployment](/guide/pillar), using official go-zenon master and producer-key setup |
+| Deploy go-zenon-v1 (early beta) | [Deploy go-zenon-v1](/guide/deploy#deploying-go-zenon-v1-early-beta-from-scratch) (`nomctl deploy --v1-beta`): download a verified prebuilt release, configure the service and sync from genesis |
+| Deploy a Pillar | [Pillar deployment](/guide/pillar), defaulting to official go-zenon master (with explicit opt-in for go-zenon-v1 early beta) and producer-key setup |
 | Upgrade a node from source | [Source upgrade](/guide/upgrading#source-upgrades) (`nomctl upgrade-node`): pick a repository/branch, build before downtime, back up and install |
 | Upgrade a node from signed release | [Signed upgrade](/guide/upgrading#signed-node-releases) (`nomctl upgrade-node --signed`): choose a release, verify its signature/checksum, back up and install |
+| Upgrade or switch to go-zenon-v1 (early beta) | [go-zenon-v1 upgrade](/guide/upgrading#go-zenon-v1-early-beta-upgrades-and-switching) (`nomctl upgrade-node --v1-beta`): create a protected restore point, wipe incompatible goleveldb chain data when switching, and install |
 | Upgrade nomctl | Confirm and install the latest release, then automatically reopen its main menu |
 
 Upgrades and chain restores finish with a [post-change health report](/guide/health) and offer confirmed recovery when needed.

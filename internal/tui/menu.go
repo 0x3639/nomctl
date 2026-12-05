@@ -25,6 +25,7 @@ import (
 	"github.com/0x3639/nomctl/internal/fsx"
 	"github.com/0x3639/nomctl/internal/lock"
 	"github.com/0x3639/nomctl/internal/nodeconfig"
+	"github.com/0x3639/nomctl/internal/nodeupgrade"
 	"github.com/0x3639/nomctl/internal/orchestrator"
 	"github.com/0x3639/nomctl/internal/preflight"
 	"github.com/0x3639/nomctl/internal/producer"
@@ -33,6 +34,7 @@ import (
 	"github.com/0x3639/nomctl/internal/service"
 	"github.com/0x3639/nomctl/internal/support"
 	"github.com/0x3639/nomctl/internal/ui"
+	"github.com/0x3639/nomctl/internal/validator"
 	"github.com/0x3639/nomctl/internal/walletbackup"
 )
 
@@ -90,8 +92,12 @@ func Dispatch(cfg *config.Config, action Action) error {
 		return UpgradeNode(*cfg)
 	case ActionDeploy:
 		return Deploy(*cfg)
+	case ActionDeployV1Beta:
+		return DeployV1Beta(*cfg)
 	case ActionUpgradeSource:
 		return UpgradeSource(*cfg)
+	case ActionUpgradeV1Beta:
+		return UpgradeV1Beta(*cfg)
 	case ActionUpgradeNomctl:
 		return upgradeNomctl()
 	case ActionWalletBackup:
@@ -160,7 +166,7 @@ func Dispatch(cfg *config.Config, action Action) error {
 	case ActionConfig:
 		return ConfigMenu(*cfg)
 	case ActionPillarDep:
-		return withLock("pillar deploy", func() error { return PillarDeploy(*cfg) })
+		return PillarDeploy(*cfg)
 	case ActionExit:
 		return nil
 	}
@@ -414,12 +420,60 @@ func WalletRestore(cfg config.Config) error {
 }
 
 // PillarDeploy runs the one-step Pillar deployment and prints the result.
+// Stable go-zenon master is the default; go-zenon-v1 (early beta) requires an
+// explicit opt-in and beta confirmation.
 func PillarDeploy(cfg config.Config) error {
 	if err := setupPreflight(cfg); err != nil {
 		return err
 	}
+	choice, err := Select("SELECT VALIDATOR FOR PILLAR DEPLOYMENT:", []huh.Option[string]{
+		huh.NewOption("go-zenon (recommended) — stable official master from source", string(validator.KindGoZenon)),
+		huh.NewOption("go-zenon-v1 (early beta) — prebuilt Pebble v2 release, full genesis resync", string(validator.KindGoZenonV1)),
+	})
+	if err != nil {
+		return err
+	}
+	if validator.Kind(choice) == validator.KindGoZenonV1 {
+		ctx := context.Background()
+		client, err := nodeupgrade.NewV1Client(cfg.V1ReleaseRepo, cfg.GitHubToken)
+		if err != nil {
+			return err
+		}
+		release, err := ChooseNodeReleaseFor(ctx, client, "", "SELECT GO-ZENON-V1 (EARLY BETA) RELEASE:", true)
+		if err != nil {
+			return err
+		}
+		dataEngine, hasChainData := validator.DetectDataDir(cfg.ZnnDir)
+		needsResync := validator.UpgradeNeedsResync(dataEngine, validator.EnginePebble, hasChainData)
+		ok, err := ConfirmV1BetaDeploy(cfg, client.Repository(), release, needsResync, true)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrCancelled
+		}
+		ui.Section(os.Stderr, "==== DEPLOY A PILLAR: go-zenon-v1 "+release.Tag+" (early beta) + producer key ====")
+		var res producer.Result
+		err = withLock("pillar deploy", func() error {
+			var err error
+			res, err = producer.DeployWith(cfg, func(c config.Config) error {
+				return nodeupgrade.DeployRelease(ctx, c, client, release, nodeupgrade.DeployOptions{AllowResync: needsResync})
+			}, producer.Options{Prompts: ProducerPrompts()})
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		printProducer(res)
+		return nil
+	}
 	ui.Section(os.Stderr, "==== DEPLOY A PILLAR: go-zenon master + producer key ====")
-	res, err := producer.Deploy(cfg, producer.Options{Prompts: ProducerPrompts()})
+	var res producer.Result
+	err = withLock("pillar deploy", func() error {
+		var err error
+		res, err = producer.Deploy(cfg, producer.Options{Prompts: ProducerPrompts()})
+		return err
+	})
 	if err != nil {
 		return err
 	}

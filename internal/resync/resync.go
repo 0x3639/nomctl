@@ -17,7 +17,7 @@ import (
 
 // Dirs are the data directories deleted by a resync. Everything else in the
 // data directory (wallet, config.json, ...) is preserved.
-var Dirs = []string{"network", "nom", "consensus", "log"}
+var Dirs = []string{"network", "nom", "consensus", "cache", "log"}
 
 // ConfirmText is the warning shown before an interactive resync.
 const ConfirmText = "This option will delete all local data\nand force a full resync from genesis.\n\nThis is a destructive operation.\n\nAre you sure you want to continue?"

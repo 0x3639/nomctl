@@ -17,6 +17,7 @@ import (
 	"github.com/0x3639/nomctl/internal/metrics"
 	"github.com/0x3639/nomctl/internal/node"
 	"github.com/0x3639/nomctl/internal/support"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 const DefaultWait = 10 * time.Second
@@ -85,6 +86,11 @@ func Run(ctx context.Context, cfg config.Config, opts Options) (Report, error) {
 	after := take()
 	r.Checks = observationChecks(before, after, settings, settingsErr)
 	r.Identity = collectIdentity(ctx, cfg.BinaryPath(), "/proc", after.Service, after.Node)
+	if r.Identity.StorageEngine == validator.EngineUnknown {
+		if eng, _ := validator.DetectDataDir(cfg.ZnnDir); eng != validator.EngineUnknown {
+			r.Identity.StorageEngine = eng
+		}
+	}
 	r.Checks = append(r.Checks, identityCheck(r.Identity))
 	r.Checks = append(r.Checks, diskCheck("data_disk", cfg.ZnnDir, cfg.MinFreeSpaceKB, fsx.DiskFree))
 	if schedule, err := backup.ReadSchedule(); err != nil {
@@ -144,6 +150,9 @@ func Write(w io.Writer, r Report, asJSON bool) error {
 	var out strings.Builder
 	fmt.Fprintf(&out, "Check my node — %s\n", clean(r.Service))
 	fmt.Fprintf(&out, "znnd version: %s\nznnd commit:  %s\n", known(r.Identity.Version), known(r.Identity.Commit))
+	if r.Identity.Validator != validator.KindUnknown || r.Identity.StorageEngine != validator.EngineUnknown {
+		fmt.Fprintf(&out, "Validator:    %s (storage: %s)\n", known(string(r.Identity.Validator)), known(string(r.Identity.StorageEngine)))
+	}
 	fmt.Fprintf(&out, "Installed: %s\n  SHA-256: %s\n", clean(r.Identity.Installed.Path), digestText(r.Identity.Installed))
 	fmt.Fprintf(&out, "Running:   %s\n  SHA-256: %s\n\n", known(clean(r.Identity.Running.Path)), digestText(r.Identity.Running))
 	counts := map[string]int{}

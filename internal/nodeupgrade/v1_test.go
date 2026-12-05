@@ -1,0 +1,342 @@
+package nodeupgrade
+
+import (
+	"archive/tar"
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/0x3639/nomctl/internal/backup"
+	"github.com/0x3639/nomctl/internal/config"
+	"github.com/0x3639/nomctl/internal/doctor"
+	"github.com/0x3639/nomctl/internal/health"
+	"github.com/0x3639/nomctl/internal/validator"
+)
+
+func TestV1FetchChecksumAndOptionalGPG(t *testing.T) {
+	dir := t.TempDir()
+	archivePath := makeArchive(t, dir, &tar.Header{Name: "znnd-linux-amd64", Mode: 0o755, Size: 6})
+	archiveBytes, err := os.ReadFile(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveSHA, err := backup.SHA256File(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sumsText := archiveSHA + "  znnd-linux-amd64.tar.gz\n"
+
+	t.Run("unsigned beta release verifies checksum and API digest", func(t *testing.T) {
+		client, err := NewV1Client("", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.http.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Path {
+			case "/repos/0x3639/go-zenon-v1/releases/assets/10":
+				return response(string(archiveBytes), 200), nil
+			case "/repos/0x3639/go-zenon-v1/releases/assets/11":
+				return response(sumsText, 200), nil
+			default:
+				t.Fatalf("unexpected request: %s", req.URL)
+				return nil, nil
+			}
+		})
+		rel := Release{
+			Tag:        "v0.1.0-rc1",
+			Prerelease: true,
+			Assets: []Asset{
+				{ID: 10, Name: "znnd-linux-amd64.tar.gz", Digest: "sha256:" + archiveSHA},
+				{ID: 11, Name: checksumName},
+			},
+		}
+		bin, err := client.Fetch(context.Background(), rel, t.TempDir(), "linux", "amd64")
+		if err != nil {
+			t.Fatalf("Fetch failed: %v", err)
+		}
+		got, _ := os.ReadFile(bin)
+		if string(got) != "xxxxxx" {
+			t.Fatalf("binary content = %q", got)
+		}
+	})
+
+	t.Run("mismatched API digest fails closed", func(t *testing.T) {
+		client, err := NewV1Client("", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.http.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Path {
+			case "/repos/0x3639/go-zenon-v1/releases/assets/10":
+				return response(string(archiveBytes), 200), nil
+			case "/repos/0x3639/go-zenon-v1/releases/assets/11":
+				return response(sumsText, 200), nil
+			default:
+				return response("", 404), nil
+			}
+		})
+		rel := Release{
+			Tag: "v0.1.0-rc1",
+			Assets: []Asset{
+				{ID: 10, Name: "znnd-linux-amd64.tar.gz", Digest: "sha256:" + strings.Repeat("0", 64)},
+				{ID: 11, Name: checksumName},
+			},
+		}
+		if _, err := client.Fetch(context.Background(), rel, t.TempDir(), "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "GitHub release metadata") {
+			t.Fatalf("expected metadata digest mismatch, got %v", err)
+		}
+	})
+
+	t.Run("signed v1 release enforces GPG when asc is present", func(t *testing.T) {
+		client, err := NewV1Client("", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Remove gpg from PATH so we verify SigningIfPresent enters GPG mode and fails closed.
+		t.Setenv("PATH", t.TempDir())
+		rel := Release{
+			Tag: "v0.1.0-rc2",
+			Assets: []Asset{
+				{ID: 10, Name: "znnd-linux-amd64.tar.gz", Digest: "sha256:" + archiveSHA},
+				{ID: 11, Name: checksumName},
+				{ID: 12, Name: checksumName + ".asc"},
+			},
+		}
+		if _, err := client.Fetch(context.Background(), rel, t.TempDir(), "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "gpg is required") {
+			t.Fatalf("expected gpg enforcement when .asc present, got %v", err)
+		}
+	})
+
+	t.Run("go-zenon-releases still requires asc signature", func(t *testing.T) {
+		client := NewClient("")
+		rel := Release{
+			Tag: "v0.0.10",
+			Assets: []Asset{
+				{ID: 10, Name: "znnd-linux-amd64.tar.gz", Digest: "sha256:" + archiveSHA},
+				{ID: 11, Name: checksumName},
+			},
+		}
+		if _, err := client.Fetch(context.Background(), rel, t.TempDir(), "linux", "amd64"); err == nil || !strings.Contains(err.Error(), checksumName+".asc") {
+			t.Fatalf("expected mandatory .asc error, got %v", err)
+		}
+	})
+}
+
+func TestUpgradeEngineSwitchRequiresResyncBeforeStopping(t *testing.T) {
+	cfg, binary, events := fixture(t)
+	put(t, filepath.Join(cfg.ZnnDir, "nom", "CURRENT"), "MANIFEST-000001")
+	put(t, filepath.Join(cfg.ZnnDir, "cache", "CURRENT"), "MANIFEST-000001")
+
+	err := installPreparedWithOptions(cfg, binary, "v0.1.0-rc1", validator.KindGoZenonV1, Options{AllowResync: false})
+	if !errors.Is(err, ErrResyncRequired) {
+		t.Fatalf("expected ErrResyncRequired, got %v", err)
+	}
+	if _, statErr := os.Stat(events); !os.IsNotExist(statErr) {
+		t.Fatal("service was touched even though resync was not approved")
+	}
+	if _, statErr := os.Stat(filepath.Join(cfg.ZnnDir, "nom", "CURRENT")); statErr != nil {
+		t.Fatal("chain data was modified despite ErrResyncRequired")
+	}
+}
+
+func TestUpgradeEngineSwitchWipesChainAndPreservesWalletAndRestorePoint(t *testing.T) {
+	cfg, binary, events := fixture(t)
+	put(t, filepath.Join(cfg.ZnnDir, "nom", "CURRENT"), "MANIFEST-000001")
+	put(t, filepath.Join(cfg.ZnnDir, "cache", "CURRENT"), "MANIFEST-000001")
+	put(t, filepath.Join(cfg.ZnnDir, "consensus", "000001.ldb"), "cs")
+	put(t, filepath.Join(cfg.ZnnDir, "network", "000001.ldb"), "net")
+
+	// Update systemctl stub so it doesn't recreate nom/state on start; we want to assert wipe happened.
+	commands := filepath.Dir(events) + "/commands"
+	stub(t, commands, "systemctl", `
+case "$1" in
+ status) exit 0 ;;
+ show) printf 'LoadState=loaded\nActiveState=%s\n' "$(cat "$TEST_STATE")" ;;
+ is-active) [ "$(cat "$TEST_STATE")" = active ] && exit 0; exit 3 ;;
+ stop)
+  echo stop >> "$TEST_EVENTS"
+  echo inactive > "$TEST_STATE" ;;
+ start)
+  echo "start:$(cat "$TEST_BINARY")" >> "$TEST_EVENTS"
+  [ ! -e "$TEST_DATA/nom" ] || { echo "nom-not-wiped" >> "$TEST_EVENTS"; exit 9; }
+  [ ! -e "$TEST_DATA/cache" ] || { echo "cache-not-wiped" >> "$TEST_EVENTS"; exit 9; }
+  echo active > "$TEST_STATE" ;;
+ *) exit 1 ;;
+esac
+`)
+
+	var observedWindow time.Duration
+	checkHealth = func(_ context.Context, _ config.Config, _ doctor.NodeObservation, _ string, window time.Duration) (health.Report, error) {
+		observedWindow = window
+		return health.Report{Outcome: "syncing"}, nil
+	}
+
+	if err := installPreparedWithOptions(cfg, binary, "v0.1.0-rc1", validator.KindGoZenonV1, Options{AllowResync: true}); err != nil {
+		t.Fatalf("engine switch upgrade failed: %v", err)
+	}
+	if observedWindow != ResyncHealthWindow {
+		t.Fatalf("health window = %s, want %s", observedWindow, ResyncHealthWindow)
+	}
+	// Wallet and config.json MUST survive the resync wipe.
+	if data, err := os.ReadFile(filepath.Join(cfg.ZnnDir, "wallet", "secret")); err != nil || string(data) != "wallet-secret" {
+		t.Fatalf("wallet lost during resync switch: %q %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(cfg.ZnnDir, "config.json")); err != nil || string(data) != "config-secret" {
+		t.Fatalf("config.json lost during resync switch: %q %v", data, err)
+	}
+	// Old chain directories must be gone.
+	for _, wiped := range []string{"nom", "cache", "consensus", "network"} {
+		if _, err := os.Stat(filepath.Join(cfg.ZnnDir, wiped)); !os.IsNotExist(err) {
+			t.Errorf("%s was not wiped", wiped)
+		}
+	}
+	// Pre-upgrade restore point must be complete and record goleveldb engine.
+	points, err := backup.ListRestorePoints(cfg)
+	if err != nil || len(points) != 1 || !points[0].Complete {
+		t.Fatalf("restore point missing or incomplete: %+v %v", points, err)
+	}
+	if points[0].StorageEngine != validator.EngineLevelDB {
+		t.Fatalf("restore point engine = %q, want goleveldb", points[0].StorageEngine)
+	}
+}
+
+func TestUpgradeSamePebbleEnginePreservesChainDataWithoutResync(t *testing.T) {
+	cfg, binary, _ := fixture(t)
+	put(t, filepath.Join(cfg.ZnnDir, "nom", "OPTIONS-000001"), "pebble")
+	put(t, filepath.Join(cfg.ZnnDir, "cache", "OPTIONS-000001"), "pebble")
+
+	var observedWindow time.Duration
+	checkHealth = func(_ context.Context, _ config.Config, _ doctor.NodeObservation, _ string, window time.Duration) (health.Report, error) {
+		observedWindow = window
+		return health.Report{Outcome: "healthy"}, nil
+	}
+
+	// AllowResync=false must succeed because current & target are both Pebble.
+	if err := installPreparedWithOptions(cfg, binary, "v0.1.0-rc2", validator.KindGoZenonV1, Options{AllowResync: false}); err != nil {
+		t.Fatalf("same-engine v1 upgrade failed: %v", err)
+	}
+	if observedWindow != health.DefaultWindow {
+		t.Fatalf("health window = %s, want %s", observedWindow, health.DefaultWindow)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.ZnnDir, "nom", "OPTIONS-000001")); err != nil {
+		t.Fatal("pebble data was unexpectedly wiped on same-engine upgrade")
+	}
+}
+
+func TestDeployReleaseFreshAndGuards(t *testing.T) {
+	oldGOOS, oldGOARCH := hostGOOS, hostGOARCH
+	oldCreate, oldStart, oldExists := createNodeService, startNodeService, serviceExistsFn
+	t.Cleanup(func() {
+		hostGOOS, hostGOARCH = oldGOOS, oldGOARCH
+		createNodeService, startNodeService, serviceExistsFn = oldCreate, oldStart, oldExists
+	})
+	hostGOOS, hostGOARCH = "linux", "amd64"
+
+	dir := t.TempDir()
+	archivePath := makeArchive(t, dir, &tar.Header{Name: "znnd-linux-amd64", Mode: 0o755, Size: 5})
+	archiveBytes, err := os.ReadFile(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveSHA, err := backup.SHA256File(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sumsText := archiveSHA + "  znnd-linux-amd64.tar.gz\n"
+	rel := Release{
+		Tag:        "v0.1.0-rc1",
+		Prerelease: true,
+		Assets: []Asset{
+			{ID: 1, Name: "znnd-linux-amd64.tar.gz", Digest: "sha256:" + archiveSHA},
+			{ID: 2, Name: checksumName},
+		},
+	}
+	makeClient := func(t *testing.T) *Client {
+		t.Helper()
+		c, err := NewV1Client("", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.http.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Path {
+			case "/repos/0x3639/go-zenon-v1/releases/assets/1":
+				return response(string(archiveBytes), 200), nil
+			case "/repos/0x3639/go-zenon-v1/releases/assets/2":
+				return response(sumsText, 200), nil
+			default:
+				return response("", 404), nil
+			}
+		})
+		return c
+	}
+
+	t.Run("fresh install succeeds", func(t *testing.T) {
+		root := t.TempDir()
+		cfg := config.Default()
+		cfg.InstallDir = filepath.Join(root, "bin")
+		cfg.ZnnDir = filepath.Join(root, "znn")
+		serviceExistsFn = func(string) (bool, error) { return false, nil }
+		created, started := false, false
+		createNodeService = func(config.Config) error { created = true; return nil }
+		startNodeService = func(string) error { started = true; return nil }
+
+		if err := DeployRelease(context.Background(), cfg, makeClient(t), rel, DeployOptions{}); err != nil {
+			t.Fatalf("DeployRelease failed: %v", err)
+		}
+		if !created || !started {
+			t.Fatalf("service not configured/started: created=%v started=%v", created, started)
+		}
+		got, err := os.ReadFile(cfg.BinaryPath())
+		if err != nil || string(got) != "xxxxx" {
+			t.Fatalf("installed binary = %q %v", got, err)
+		}
+	})
+
+	t.Run("refuses existing installed node before downloading", func(t *testing.T) {
+		root := t.TempDir()
+		cfg := config.Default()
+		cfg.InstallDir = filepath.Join(root, "bin")
+		cfg.ZnnDir = filepath.Join(root, "znn")
+		put(t, cfg.BinaryPath(), "existing")
+		serviceExistsFn = func(string) (bool, error) { return true, nil }
+		c := makeClient(t)
+		c.http.Transport = transportFunc(func(*http.Request) (*http.Response, error) {
+			t.Fatal("download ran despite existing installation")
+			return nil, nil
+		})
+		err := DeployRelease(context.Background(), cfg, c, rel, DeployOptions{})
+		if !errors.Is(err, ErrAlreadyInstalled) {
+			t.Fatalf("expected ErrAlreadyInstalled, got %v", err)
+		}
+	})
+
+	t.Run("leftover incompatible data requires AllowResync", func(t *testing.T) {
+		root := t.TempDir()
+		cfg := config.Default()
+		cfg.InstallDir = filepath.Join(root, "bin")
+		cfg.ZnnDir = filepath.Join(root, "znn")
+		put(t, filepath.Join(cfg.ZnnDir, "nom", "CURRENT"), "legacy")
+		put(t, filepath.Join(cfg.ZnnDir, "wallet", "producer"), "keep")
+		serviceExistsFn = func(string) (bool, error) { return false, nil }
+		createNodeService = func(config.Config) error { return nil }
+		startNodeService = func(string) error { return nil }
+
+		if err := DeployRelease(context.Background(), cfg, makeClient(t), rel, DeployOptions{AllowResync: false}); !errors.Is(err, ErrResyncRequired) {
+			t.Fatalf("expected ErrResyncRequired, got %v", err)
+		}
+		if err := DeployRelease(context.Background(), cfg, makeClient(t), rel, DeployOptions{AllowResync: true}); err != nil {
+			t.Fatalf("DeployRelease with AllowResync failed: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(cfg.ZnnDir, "nom")); !os.IsNotExist(err) {
+			t.Fatal("leftover incompatible nom dir was not wiped")
+		}
+		if data, err := os.ReadFile(filepath.Join(cfg.ZnnDir, "wallet", "producer")); err != nil || string(data) != "keep" {
+			t.Fatalf("wallet lost: %q %v", data, err)
+		}
+	})
+}
