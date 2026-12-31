@@ -11,11 +11,12 @@ curl -fsSL https://raw.githubusercontent.com/0x3639/nomctl/main/install.sh | sud
 sudo nomctl deploy     # installs Go, builds znnd, creates and starts the go-zenon service
 sudo nomctl status     # sync state, peers, pillar production, CPU, memory, disk
 sudo nomctl upgrade-node           # build, back up and upgrade from source
-sudo nomctl upgrade-node --signed  # choose a signed node release
+sudo nomctl upgrade-node --release # choose a go-zenon release (resyncs when coming from v0.0.x)
+sudo nomctl upgrade-node --signed  # choose a signed v0.0.x release
 sudo nomctl            # Manage node, Backups & recovery, Install & upgrade, and more
 ```
 
-Then, optionally, `sudo nomctl alerts setup` for Telegram alerts (send `/start` to the bot first) and `sudo nomctl backup schedule --retention-days 7` for daily local backups. The menu also creates protected restore points, and both node-upgrade paths preserve a matching chain-data/binary restore point before upgrading.
+Then, optionally, `sudo nomctl alerts setup` for Telegram alerts (send `/start` to the bot first) and `sudo nomctl backup schedule --retention-days 7` for daily local backups. The menu also creates protected restore points, and every node-upgrade path preserves a matching chain-data/binary restore point before upgrading.
 
 Requirements: Debian or Ubuntu with systemd and apt (Ubuntu 24.04 is the tested target), `amd64` or `arm64`, root, 4 cores and 4 GiB RAM.
 

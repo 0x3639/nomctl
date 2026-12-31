@@ -71,7 +71,6 @@ func updateLines(ctx context.Context, nodeVersion, nodeCommit string) []string {
 		NodeRepo:      cfg.RepoURL,
 		NodeBranch:    cfg.BranchName,
 		NodeValidator: installedValidator(),
-		V1ReleaseRepo: cfg.V1ReleaseRepo,
 		GitHubToken:   cfg.GitHubToken,
 	})
 	return update.LinesForNode(c, version, nodeVersion, nodeCommit)

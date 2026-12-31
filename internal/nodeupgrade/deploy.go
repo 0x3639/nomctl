@@ -20,9 +20,9 @@ import (
 
 // DeployOptions controls a fresh prebuilt release deployment.
 type DeployOptions struct {
-	// AllowResync permits wiping leftover incompatible chain data in ZnnDir
-	// when no existing node service is installed. Wallet and config.json are
-	// always preserved.
+	// AllowResync permits wiping leftover chain data in ZnnDir when no existing
+	// node service is installed. go-zenon never starts on leftover data.
+	// Wallet and config.json are always preserved.
 	AllowResync bool
 }
 
@@ -48,15 +48,13 @@ func DeployRelease(ctx context.Context, cfg config.Config, client *Client, relea
 	if _, err := archiveName(hostGOOS, hostGOARCH); err != nil {
 		return err
 	}
-	if err := checkFreshForDeploy(cfg, client.spec.Validator); err != nil {
+	target := client.KindFor(release)
+	if err := checkFreshForDeploy(cfg, target); err != nil {
 		return err
 	}
-	dataEngine, hasChainData := validator.DetectDataDir(cfg.ZnnDir)
-	targetEngine := client.spec.Validator.Engine()
-	needsResync := validator.UpgradeNeedsResync(dataEngine, targetEngine, hasChainData)
+	needsResync := DeployNeedsResync(cfg, target)
 	if needsResync && !opts.AllowResync {
-		return fmt.Errorf("%w: leftover chain data in %s (%s) is incompatible with %s (%s); re-run with --resync to wipe chain data (keeping wallet and config.json), or back it up first",
-			ErrResyncRequired, cfg.ZnnDir, dataEngine, client.spec.Validator, targetEngine)
+		return leftoverDataError(cfg, target)
 	}
 
 	dir, err := os.MkdirTemp("", "nomctl-node-deploy-")
@@ -73,13 +71,12 @@ func DeployRelease(ctx context.Context, cfg config.Config, client *Client, relea
 		return err
 	}
 
-	// Re-check detected binary engine after download before touching local state.
-	if _, binEngine := detectCandidateBinary(binary); binEngine != validator.EngineUnknown {
-		targetEngine = binEngine
-		needsResync = validator.UpgradeNeedsResync(dataEngine, targetEngine, hasChainData)
+	// Re-check the downloaded binary before touching local state.
+	if kind, _ := detectCandidateBinary(binary); kind != validator.KindUnknown {
+		target = kind
+		needsResync = DeployNeedsResync(cfg, target)
 		if needsResync && !opts.AllowResync {
-			return fmt.Errorf("%w: leftover chain data in %s (%s) is incompatible with %s; re-run with --resync to wipe chain data (keeping wallet and config.json)",
-				ErrResyncRequired, cfg.ZnnDir, dataEngine, targetEngine)
+			return leftoverDataError(cfg, target)
 		}
 	}
 
@@ -93,9 +90,9 @@ func DeployRelease(ctx context.Context, cfg config.Config, client *Client, relea
 	defer func() { _ = os.Remove(staged) }()
 
 	if needsResync {
-		slog.Info(fmt.Sprintf("Wiping leftover incompatible %s chain data in %s (wallet and config.json are preserved)...", dataEngine, cfg.ZnnDir))
+		slog.Info("Wiping leftover chain data in " + cfg.ZnnDir + " (wallet and config.json are preserved)...")
 		if _, err := resync.Wipe(cfg.ZnnDir); err != nil {
-			return fmt.Errorf("wipe incompatible chain data: %w", err)
+			return fmt.Errorf("wipe leftover chain data: %w", err)
 		}
 	}
 
@@ -109,10 +106,10 @@ func DeployRelease(ctx context.Context, cfg config.Config, client *Client, relea
 	if err := ui.Step("Starting "+cfg.ServiceName+" service...", func() error { return startNodeService(cfg.ServiceName) }); err != nil {
 		return fmt.Errorf("failed to start %s service: %w", cfg.ServiceName, err)
 	}
-	if client.spec.Validator.IsBeta() {
-		logx.Success(fmt.Sprintf("%s deployed with %s %s (early beta); syncing from genesis. Run 'sudo nomctl top' to monitor progress.", cfg.ServiceName, client.spec.Validator, release.Tag))
+	if target == validator.KindGoZenon {
+		logx.Success(fmt.Sprintf("%s deployed with go-zenon %s; syncing from genesis. Run 'sudo nomctl top' to monitor progress.", cfg.ServiceName, release.Tag))
 	} else {
-		logx.Success(fmt.Sprintf("%s deployed with %s %s.", cfg.ServiceName, client.spec.Validator, release.Tag))
+		logx.Success(fmt.Sprintf("%s deployed with go-zenon %s.", cfg.ServiceName, release.Tag))
 	}
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, ui.StyleAccent.Bold(true).Render("# Welcome Home 👽"))
@@ -120,10 +117,23 @@ func DeployRelease(ctx context.Context, cfg config.Config, client *Client, relea
 	return nil
 }
 
+// DeployNeedsResync reports whether a fresh deployment of target must first wipe
+// chain data left in the node data directory. No node is installed at this
+// point, so nothing vouches for leftover data and go-zenon never reuses it.
+func DeployNeedsResync(cfg config.Config, target validator.Kind) bool {
+	dataEngine, hasChainData := validator.DetectDataDir(cfg.ZnnDir)
+	return validator.InstallNeedsResync(validator.KindUnknown, target, dataEngine, hasChainData)
+}
+
+func leftoverDataError(cfg config.Config, target validator.Kind) error {
+	return fmt.Errorf("%w: leftover chain data in %s cannot be used by %s; re-run with --resync to wipe it (keeping wallet and config.json), or back it up first",
+		ErrResyncRequired, cfg.ZnnDir, target)
+}
+
 func checkFreshForDeploy(cfg config.Config, target validator.Kind) error {
 	upgradeHint := "sudo nomctl upgrade-node"
-	if target == validator.KindGoZenonV1 {
-		upgradeHint = "sudo nomctl upgrade-node --v1-beta"
+	if target == validator.KindGoZenon {
+		upgradeHint = "sudo nomctl upgrade-node --release"
 	}
 	if st, err := os.Lstat(cfg.BinaryPath()); err == nil {
 		if !st.Mode().IsRegular() {

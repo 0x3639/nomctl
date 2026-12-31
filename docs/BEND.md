@@ -1,8 +1,8 @@
 # Bend contracts for nomctl
 
-The root `LAWS.bend` contains 87 laws, with proofs in `PROOF.bend` and an
+The root `LAWS.bend` contains 97 laws, with proofs in `PROOF.bend` and an
 executable specification in `test/bend/model.bend`. The coverage inventory maps
-40 areas across the entire maintained repository to laws and executable checks:
+41 areas across the entire maintained repository to laws and executable checks:
 all Go packages, the separate schedule-proof experiment, website, deployment,
 installer, documentation and verification tooling.
 
@@ -61,11 +61,12 @@ are explicit toolchain trust boundaries, not a fully hermetic supply chain.
    Bend's separate Lean-based kernel. Neither unsafe nor unfinished proofs pass.
 3. Evaluates fresh expected results with Bend and compares them with actual Go
    implementations. No Python or Go reimplementation supplies the oracle.
-4. Deliberately breaks seven copies of the model: lock ownership, verification,
-   schedule generations, migration exclusion, retention, redaction and alert
-   size limits. Each must fail as a proof mismatch. Live sources are untouched. Four additional Go overlays deliberately break
-   service-state classification, retention, alert-name validation and wallet
-   preservation; the matching comparison test must detect each one.
+4. Deliberately breaks ten copies of the model, including lock ownership,
+   verification, migration exclusion, retention, the forced resync
+   and rollback of a running node. Each must fail as a proof mismatch. Live
+   sources are untouched. Eight Go overlays break real decisions in the same
+   way, such as retention, wallet preservation, the forced resync and the
+   genesis limit of a rollback; the matching test must detect each one.
 5. Runs both Go modules with the race detector, including rsync migration
    rehearsals. Every specifically named evidence test must actually pass;
    a skip, missing result or an empty test run fails the gate.
@@ -95,9 +96,10 @@ those images without recording the alternatives.
 | Alert validation | 384 | `alertproto.ValidAlert`: known/event/unknown names, state/severity combinations and six text-length boundaries |
 | Configuration | 24 | `nodeconfig.Effective`: absent/present settings, values and defaults |
 | Orchestrator sync scope | 7 | `orchestrator.IsSyncDir`: `events`/`queues` included; `config.json`, `tss`, `producer`, `unwrap-pool-votes`, other excluded |
-| Storage & engine switch policy | 44 | `validator.DataCompatible`, `DataOnlyAllowed`, `UpgradeNeedsResync`, `UpgradeAllowed` across LevelDB/Pebble/unknown and approval gates |
+| Storage & engine switch policy | 140 | `validator.DataCompatible`, `DataOnlyAllowed`, `UpgradeNeedsResync`, `UpgradeAllowed` across LevelDB/Pebble/unknown and approval gates; `InstallNeedsResync` for every installed node, target node and storage engine, with and without chain data |
+| Rollback | 190 | `rollback.Target`: small heights and counts, including zero, genesis and more than the chain has; `rollback.Allowed`: every combination of its three gates |
 
-These 1,746 comparisons are bounded executable evidence. The alert adapter
+These 2,032 comparisons are bounded executable evidence. The alert adapter
 classifies actual names, states and lengths into the model's categories; it does
 not prove every alert rule or all possible strings. Naturals in the retention
 model are unbounded; tested Go values are small integers. Negative retention
@@ -125,7 +127,7 @@ below is a readable index; review the named laws and tests when changing an area
 | `backup` | Back up only chain folders, exclude incomplete archives, preserve protected points, enforce retention and current schedule generations. |
 | `bootstrap` | Verify downloads and archive scope before downtime; recover previous data on install failure. |
 | `config` | Use validated defaults and environment overrides; redact credentials. |
-| `deploy` | Complete a source build before stopping the service; quote configured paths. |
+| `deploy` | Complete a source build before stopping the service; quote configured paths; never replace an installed node with one that cannot use its chain data. |
 | `doctor` | Bind evidence to the observed process and preserve uncertainty and partial results without leaking logs. |
 | `execx` | Bound command output and duration; preserve failures and interrupt semantics. |
 | `fsx` | Publish runtime files atomically in private writer directories; reject unsafe filesystem objects. |
@@ -136,20 +138,21 @@ below is a readable index; review the named laws and tests when changing an area
 | `migrate` | Never activate both nodes during handoff; keep durable source blocks across failure and restart; validate transfer scope. |
 | `node` | Use configured internal HTTP; preserve bounded RPC error details and partial snapshots; bound request durations. |
 | `nodeconfig` | Validate edits before atomic save; preserve unrelated configuration; resolve local RPC settings and use defaults only when absent. |
-| `nodeupgrade` | Verify release identity and checksums, build before downtime, confirm stop and keep matching recovery material. |
+| `nodeupgrade` | Verify release identity and checksums, build before downtime, confirm stop and keep matching recovery material; install go-zenon only from its official repository and require an approved resync when moving between it and any other node. |
 | `orchestrator` | Verify release checksums and archive boundaries before stopping; install, upgrade, configure and apply per-network sync templates atomically with redaction; back up and transfer only `events/` and `queues/` while preserving keys, TSS shares and config; refuse unsafe paths and unavailable services. |
 | `preflight` | Check resource and time synchronization prerequisites before deployment. |
 | `producer` | Validate configuration before creating keys; preserve key/address compatibility and explicit replacement intent. |
 | `recovery` | Verification never changes live data; results bind all selected artifact components; schedules reject stale generations. |
 | `relay` | Authenticate before consuming quota; isolate nodes and chats; retry failed delivery; independent nodes can proceed concurrently. |
 | `restore` | Validate hostile archives before stopping services; restore a matching pair or preserve rollback material. |
+| `rollback` | Refuse unsupported nodes untouched; change chain data only after a confirmed stop and a checked plan; leave the node stopped with a resume command when a rollback does not finish. |
 | `resync` | Delete only the documented chain folders after confirmed stop; preserve wallet and configuration. |
 | `service` | Unknown and transitional states never count as stopped; stop waits for a confirmed terminal state. |
 | `support` | Redact credentials and peers, bound collection and publish only to fresh private destinations. |
 | `tui` | Revalidate destructive selections, hold operation locks and preserve errors/recovery context. |
 | `ui` | Execute each requested action once and return its failure to the caller. |
 | `update` | Verify fetched releases and atomically replace with rollback; never reuse another writer temporary file. |
-| `validator` | Identify go-zenon vs go-zenon-v1 binaries and goleveldb vs Pebble v2 storage; reject incompatible data-only restores and unapproved cross-engine switches. |
+| `validator` | Tell go-zenon and v0.0.x apart by storage dependency, since both share a module path; force a resync between different nodes; reject incompatible data-only restores and unapproved engine switches. |
 | `walletbackup` | Encrypt wallet material; verify identity before replacement; retain original existence and recovery files on failure. |
 | `commands` | Flag precedence, root authorization, diagnostic access and lock boundaries remain consistent between CLI and menu. |
 | `relay-entrypoint` | Relay entrypoint builds with its authenticated and isolated server. |

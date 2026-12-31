@@ -7,17 +7,11 @@ import (
 
 	"github.com/0x3639/nomctl/internal/config"
 	"github.com/0x3639/nomctl/internal/nodeupgrade"
-	"github.com/0x3639/nomctl/internal/validator"
 	"github.com/charmbracelet/huh"
 )
 
 // PickNodeRelease defaults to the newest published release (the first entry).
 func PickNodeRelease(releases []nodeupgrade.Release) (string, error) {
-	return PickNodeReleaseFor("SELECT GO-ZENON RELEASE:", releases)
-}
-
-// PickNodeReleaseFor lets the user select a release with a custom heading.
-func PickNodeReleaseFor(title string, releases []nodeupgrade.Release) (string, error) {
 	if len(releases) == 0 {
 		return "", fmt.Errorf("no published releases available")
 	}
@@ -37,27 +31,26 @@ func PickNodeReleaseFor(title string, releases []nodeupgrade.Release) (string, e
 		options = append(options, huh.NewOption(label, r.Tag))
 	}
 	chosen := releases[0].Tag
-	sel := huh.NewSelect[string]().Title(title).Options(options...).Value(&chosen).Height(12)
+	sel := huh.NewSelect[string]().Title("SELECT GO-ZENON RELEASE:").Options(options...).Value(&chosen).Height(12)
 	if err := runForm(sel); err != nil {
 		return "", err
 	}
 	return chosen, nil
 }
 
-// ChooseNodeRelease is shared by the CLI and main-menu action.
+// ChooseNodeRelease lists releases from client and selects tag or opens a picker.
+// It is shared by the CLI and the main menu.
 func ChooseNodeRelease(ctx context.Context, client *nodeupgrade.Client, tag string, pick bool) (nodeupgrade.Release, error) {
-	return ChooseNodeReleaseFor(ctx, client, tag, "SELECT GO-ZENON RELEASE:", pick)
-}
-
-// ChooseNodeReleaseFor lists releases from client and selects tag or opens a picker.
-func ChooseNodeReleaseFor(ctx context.Context, client *nodeupgrade.Client, tag, title string, pick bool) (nodeupgrade.Release, error) {
+	tag = strings.TrimSpace(tag)
+	if accept := client.Spec().AcceptTag; tag != "" && accept != nil && !accept(tag) {
+		return nodeupgrade.Release{}, fmt.Errorf("--release cannot install %q: for v0.0.x, build from source or use upgrade-node --signed", tag)
+	}
 	releases, err := client.List(ctx)
 	if err != nil {
 		return nodeupgrade.Release{}, err
 	}
-	tag = strings.TrimSpace(tag)
 	if tag == "" && pick {
-		tag, err = PickNodeReleaseFor(title, releases)
+		tag, err = PickNodeRelease(releases)
 		if err != nil {
 			return nodeupgrade.Release{}, err
 		}
@@ -65,16 +58,15 @@ func ChooseNodeReleaseFor(ctx context.Context, client *nodeupgrade.Client, tag, 
 	return nodeupgrade.SelectIn(releases, tag, client.Repository())
 }
 
-func ConfirmNodeUpgrade(cfg config.Config, release nodeupgrade.Release) (bool, error) {
-	return ConfirmNodeUpgradeWithPlan(cfg, release, nodeupgrade.PlanUpgrade(cfg, validator.KindGoZenon))
-}
-
-// ConfirmNodeUpgradeWithPlan describes signed go-zenon release upgrades,
-// adding an explicit resync warning if switching back from go-zenon-v1.
+// ConfirmNodeUpgradeWithPlan describes signed v0.0.x release upgrades,
+// adding an explicit resync warning when existing chain data cannot be kept.
 func ConfirmNodeUpgradeWithPlan(cfg config.Config, release nodeupgrade.Release, plan nodeupgrade.UpgradePlan) (bool, error) {
 	msg := fmt.Sprintf("Upgrade %s to %s from go-zenon-releases?\n\n%s", cfg.BinaryName, release.Tag, upgradeRestorePointSummary(cfg))
 	if plan.NeedsResync {
-		msg += "\n\nSTORAGE ENGINE SWITCH (pebble -> goleveldb): existing chain data will be wiped after the restore point is captured, and the node will resync from genesis. Wallet and config.json are preserved.\nTip: if you have a pre-switch go-zenon restore point, use 'Restore from restore point' instead to avoid resyncing."
+		msg += resyncNotice(plan)
+		if plan.InstalledValidator.IsPebble() {
+			msg += "\nTip: if you have a restore point from before the switch, use 'Restore from restore point' instead to avoid resyncing."
+		}
 		if plan.HasProducer {
 			msg += fmt.Sprintf("\n\nPILLAR WARNING: Producer %s is configured. An in-place resync will cause missed momentums until sync completes.", plan.ProducerAddress)
 		}
@@ -85,12 +77,12 @@ func ConfirmNodeUpgradeWithPlan(cfg config.Config, release nodeupgrade.Release, 
 
 func UpgradeNode(cfg config.Config) error {
 	ctx := context.Background()
-	client := nodeupgrade.NewClient(cfg.GitHubToken)
+	client := nodeupgrade.NewSignedClient(cfg.GitHubToken)
 	release, err := ChooseNodeRelease(ctx, client, "", true)
 	if err != nil {
 		return err
 	}
-	plan := nodeupgrade.PlanUpgrade(cfg, validator.KindGoZenon)
+	plan := nodeupgrade.PlanUpgrade(cfg, client.KindFor(release))
 	if err := ChooseUpgradeRestorePointKeep(&cfg); err != nil {
 		return err
 	}
@@ -106,109 +98,123 @@ func UpgradeNode(cfg config.Config) error {
 	}))
 }
 
-// ConfirmV1BetaDeploy warns about Early Beta status and full genesis sync before
-// installing go-zenon-v1 from scratch.
-func ConfirmV1BetaDeploy(cfg config.Config, repo string, release nodeupgrade.Release, needsResync, forPillar bool) (bool, error) {
+// releaseCandidateNotice is empty for final releases.
+func releaseCandidateNotice(release nodeupgrade.Release) string {
+	if !release.Prerelease {
+		return ""
+	}
+	return fmt.Sprintf("RELEASE CANDIDATE: %s is a pre-release for testing before the final version.\n", release.Tag)
+}
+
+func resyncNotice(plan nodeupgrade.UpgradePlan) string {
+	return fmt.Sprintf("\n\nCOMPLETE RESYNC REQUIRED (%s -> %s): existing chain data will be wiped after the restore point is captured, and the node will resync from genesis. Wallet and config.json are preserved.", plan.InstalledValidator, plan.TargetValidator)
+}
+
+// ConfirmReleaseDeploy explains release status and the full sync from genesis before
+// installing a go-zenon release from scratch.
+func ConfirmReleaseDeploy(cfg config.Config, repo string, release nodeupgrade.Release, needsResync, forPillar bool) (bool, error) {
+	return Confirm(releaseDeployMessage(cfg, repo, release, needsResync, forPillar))
+}
+
+func releaseDeployMessage(cfg config.Config, repo string, release nodeupgrade.Release, needsResync, forPillar bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Deploy go-zenon-v1 %s (EARLY BETA) from %s?\n\n", release.Tag, repo)
-	b.WriteString("EARLY BETA NOTICE: go-zenon-v1 is an early beta validator using CockroachDB Pebble v2 storage. It requires a complete sync from genesis (existing go-zenon bootstrap snapshots are incompatible).\n")
-	if forPillar {
-		b.WriteString("\nPILLAR WARNING: Do not run production Pillar keys on early beta software without independent review and verified cold backups.\n")
+	fmt.Fprintf(&b, "Deploy go-zenon %s from %s?\n\n", release.Tag, repo)
+	b.WriteString(releaseCandidateNotice(release))
+	b.WriteString("This node syncs from genesis. Chain data, backups and bootstrap snapshots from v0.0.x nodes cannot be used.\n")
+	if forPillar && release.Prerelease {
+		b.WriteString("\nPILLAR WARNING: Do not run production Pillar keys on a release candidate without independent review and verified cold backups.\n")
 	}
 	if needsResync {
-		fmt.Fprintf(&b, "\nLeftover incompatible chain data in %s will be wiped before starting (wallet and config.json are preserved).\n", cfg.ZnnDir)
+		fmt.Fprintf(&b, "\nLeftover chain data in %s will be wiped before starting (wallet and config.json are preserved).\n", cfg.ZnnDir)
 	}
 	fmt.Fprintf(&b, "\nVerify release checksums, install at %s, configure %s, and start syncing from genesis.", cfg.BinaryPath(), cfg.ServiceUnit())
-	return Confirm(b.String())
+	return b.String()
 }
 
-// ConfirmV1BetaUpgrade explains the Early Beta warning, mandatory restore point,
-// and full resync / Pillar downtime impact when switching from go-zenon.
-func ConfirmV1BetaUpgrade(cfg config.Config, repo string, release nodeupgrade.Release, plan nodeupgrade.UpgradePlan) (bool, error) {
+// ConfirmReleaseUpgrade explains the mandatory restore point and the full resync and
+// Pillar downtime when switching from another node.
+func ConfirmReleaseUpgrade(cfg config.Config, repo string, release nodeupgrade.Release, plan nodeupgrade.UpgradePlan) (bool, error) {
+	return Confirm(releaseUpgradeMessage(cfg, repo, release, plan))
+}
+
+func releaseUpgradeMessage(cfg config.Config, repo string, release nodeupgrade.Release, plan nodeupgrade.UpgradePlan) string {
 	var b strings.Builder
 	if plan.NeedsResync {
-		fmt.Fprintf(&b, "Switch %s to go-zenon-v1 %s (EARLY BETA) from %s?\n\n", cfg.BinaryName, release.Tag, repo)
-		b.WriteString("EARLY BETA & COMPLETE RESYNC REQUIRED:\n")
-		b.WriteString("go-zenon-v1 uses CockroachDB Pebble v2 instead of goleveldb. After saving your pre-upgrade restore point, nomctl will wipe nom, network, consensus, cache and log (keeping wallet and config.json) and resync from genesis.\n")
-		b.WriteString("You can revert to your previous synced go-zenon binary and chain data at any time via 'Restore from restore point'.\n")
+		fmt.Fprintf(&b, "Switch %s from %s to go-zenon %s from %s?\n\n", cfg.BinaryName, plan.InstalledValidator, release.Tag, repo)
+		b.WriteString(releaseCandidateNotice(release))
+		fmt.Fprintf(&b, "COMPLETE RESYNC REQUIRED: go-zenon %s cannot use the chain data of the installed node. After saving your pre-upgrade restore point, nomctl will wipe nom, network, consensus, cache and log (keeping wallet and config.json) and resync from genesis.\n", release.Tag)
+		b.WriteString("You can return to your previous binary and synced chain data at any time via 'Restore from restore point'.\n")
 		if plan.HasProducer {
-			fmt.Fprintf(&b, "\nPILLAR WARNING: Producer %s is configured on this node.\nAn in-place resync will cause missed momentums for the entire sync duration. For production Pillars, test on a fresh server first and keep verified cold backups.\n", plan.ProducerAddress)
+			fmt.Fprintf(&b, "\nPILLAR WARNING: Producer %s is configured on this node.\nThe resync will cause missed momentums until it completes. For production Pillars, sync a fresh server first and keep verified cold backups.\n", plan.ProducerAddress)
 		}
 	} else {
-		fmt.Fprintf(&b, "Upgrade go-zenon-v1 to %s (EARLY BETA) from %s?\n\n", release.Tag, repo)
-		b.WriteString("Existing Pebble chain data is compatible and will be preserved (no resync required).\n")
+		fmt.Fprintf(&b, "Upgrade to go-zenon %s from %s?\n\n", release.Tag, repo)
+		b.WriteString(releaseCandidateNotice(release))
+		if plan.HasChainData {
+			b.WriteString("The installed node uses the same chain data format, so chain data is kept (no resync).\n")
+		} else {
+			b.WriteString("No chain data was found; the node will sync from genesis.\n")
+		}
 	}
 	fmt.Fprintf(&b, "\n%s\n\nVerify download, stop %s, save the restore-point data, install at %s,\nstart service, then finish the restore-point archive.", upgradeRestorePointSummary(cfg), cfg.ServiceName, cfg.BinaryPath())
-	return Confirm(b.String())
+	return b.String()
 }
 
-// DeployV1Beta installs a verified go-zenon-v1 release on a fresh node.
-func DeployV1Beta(cfg config.Config) error {
+// DeployRelease installs a verified go-zenon release on a fresh node.
+func DeployRelease(cfg config.Config) error {
 	if err := setupPreflight(cfg); err != nil {
 		return err
 	}
 	ctx := context.Background()
-	client, err := nodeupgrade.NewV1Client(cfg.V1ReleaseRepo, cfg.GitHubToken)
+	client := nodeupgrade.NewReleaseClient(cfg.GitHubToken)
+	release, err := ChooseNodeRelease(ctx, client, "", true)
 	if err != nil {
 		return err
 	}
-	release, err := ChooseNodeReleaseFor(ctx, client, "", "SELECT GO-ZENON-V1 (EARLY BETA) RELEASE:", true)
-	if err != nil {
-		return err
-	}
-	dataEngine, hasChainData := validator.DetectDataDir(cfg.ZnnDir)
-	needsResync := validator.UpgradeNeedsResync(dataEngine, validator.EnginePebble, hasChainData)
-	ok, err := ConfirmV1BetaDeploy(cfg, client.Repository(), release, needsResync, false)
+	needsResync := nodeupgrade.DeployNeedsResync(cfg, client.KindFor(release))
+	ok, err := ConfirmReleaseDeploy(cfg, client.Repository(), release, needsResync, false)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return ErrCancelled
 	}
-	return withLock("deploy go-zenon-v1", func() error {
+	return withLock("deploy release", func() error {
 		return nodeupgrade.DeployRelease(ctx, cfg, client, release, nodeupgrade.DeployOptions{AllowResync: needsResync})
 	})
 }
 
-// UpgradeV1Beta upgrades an existing node to a go-zenon-v1 release (with
-// automatic restore point and resync when switching from go-zenon).
-func UpgradeV1Beta(cfg config.Config) error {
+// UpgradeRelease upgrades an existing node to a go-zenon release, with an
+// automatic restore point and a full resync when switching from another node.
+func UpgradeRelease(cfg config.Config) error {
 	ctx := context.Background()
-	client, err := nodeupgrade.NewV1Client(cfg.V1ReleaseRepo, cfg.GitHubToken)
+	client := nodeupgrade.NewReleaseClient(cfg.GitHubToken)
+	release, err := ChooseNodeRelease(ctx, client, "", true)
 	if err != nil {
 		return err
 	}
-	release, err := ChooseNodeReleaseFor(ctx, client, "", "SELECT GO-ZENON-V1 (EARLY BETA) RELEASE:", true)
-	if err != nil {
-		return err
-	}
-	plan := nodeupgrade.PlanUpgrade(cfg, validator.KindGoZenonV1)
+	plan := nodeupgrade.PlanUpgrade(cfg, client.KindFor(release))
 	if err := ChooseUpgradeRestorePointKeep(&cfg); err != nil {
 		return err
 	}
-	ok, err := ConfirmV1BetaUpgrade(cfg, client.Repository(), release, plan)
+	ok, err := ConfirmReleaseUpgrade(cfg, client.Repository(), release, plan)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return ErrCancelled
 	}
-	return RecoverChange(cfg, withLock("upgrade to go-zenon-v1", func() error {
+	return RecoverChange(cfg, withLock("upgrade to release", func() error {
 		return nodeupgrade.RunWithOptions(ctx, cfg, client, release, nodeupgrade.Options{AllowResync: plan.NeedsResync})
 	}))
 }
 
-// ConfirmSourceUpgrade describes downtime and the mandatory safety backup.
-func ConfirmSourceUpgrade(cfg config.Config) (bool, error) {
-	return ConfirmSourceUpgradeWithPlan(cfg, nodeupgrade.PlanUpgrade(cfg, validator.KindForRepo(cfg.RepoURL)))
-}
-
-// ConfirmSourceUpgradeWithPlan includes storage-engine resync and Pillar
-// warnings when building across implementations (e.g. go-zenon <-> go-zenon-v1).
+// ConfirmSourceUpgradeWithPlan describes downtime and the mandatory restore
+// point, adding resync and Pillar warnings when chain data cannot be kept.
 func ConfirmSourceUpgradeWithPlan(cfg config.Config, plan nodeupgrade.UpgradePlan) (bool, error) {
 	msg := fmt.Sprintf("Upgrade a node from source?\n\nRepository: %s\nBranch: %s\n\n%s", cfg.RepoURL, cfg.BranchName, upgradeRestorePointSummary(cfg))
 	if plan.NeedsResync {
-		msg += fmt.Sprintf("\n\nSTORAGE ENGINE SWITCH (%s -> %s): chain data will be wiped after the restore point is captured, and the node will resync from genesis (wallet and config.json are preserved).", plan.DataEngine, plan.TargetEngine)
+		msg += resyncNotice(plan)
 		if plan.HasProducer {
 			msg += fmt.Sprintf("\n\nPILLAR WARNING: Producer %s is configured. An in-place resync will cause missed momentums until sync completes.", plan.ProducerAddress)
 		}
@@ -235,7 +241,7 @@ func UpgradeSource(cfg config.Config) error {
 		return err
 	}
 	cfg.RepoURL, cfg.BranchName = repo, branch
-	plan := nodeupgrade.PlanUpgrade(cfg, validator.KindForRepo(repo))
+	plan := nodeupgrade.PlanSourceUpgrade(context.Background(), cfg, repo, branch)
 	if err := ChooseUpgradeRestorePointKeep(&cfg); err != nil {
 		return err
 	}

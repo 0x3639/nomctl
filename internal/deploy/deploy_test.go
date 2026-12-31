@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/0x3639/nomctl/internal/config"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 func TestParseBranches(t *testing.T) {
@@ -156,37 +158,89 @@ esac
 	}
 }
 
-func TestGoZenonV1SourceDefaultsAndEngineGuard(t *testing.T) {
+func TestSourceDefaultsAndEngineGuard(t *testing.T) {
 	cfg := config.Default()
-	if got := GoVersionForRepo(cfg, "https://github.com/0x3639/go-zenon-v1.git"); got != config.DefaultV1GoVersion {
-		t.Fatalf("GoVersionForRepo(v1) = %q, want %q", got, config.DefaultV1GoVersion)
+	if got := GoVersionForKind(cfg, validator.KindGoZenon); got != config.DefaultPebbleGoVersion {
+		t.Fatalf("GoVersionForKind(go-zenon) = %q, want %q", got, config.DefaultPebbleGoVersion)
 	}
-	if got := GoVersionForRepo(cfg, OfficialRepoURL); got != config.DefaultGoVersion {
-		t.Fatalf("GoVersionForRepo(legacy) = %q, want %q", got, config.DefaultGoVersion)
+	if got := GoVersionForKind(cfg, validator.KindLegacy); got != config.DefaultGoVersion {
+		t.Fatalf("GoVersionForKind(v0.0.x) = %q, want %q", got, config.DefaultGoVersion)
 	}
 	custom := cfg
 	custom.GoVersion = "1.26.2"
-	if got := GoVersionForRepo(custom, "https://github.com/0x3639/go-zenon-v1.git"); got != "1.26.2" {
+	if got := GoVersionForKind(custom, validator.KindGoZenon); got != "1.26.2" {
 		t.Fatalf("explicit GoVersion overridden: %q", got)
-	}
-	if got := DefaultBranchForRepo(cfg, "https://github.com/0x3639/go-zenon-v1.git"); got != "main" {
-		t.Fatalf("DefaultBranchForRepo(v1) = %q, want main", got)
 	}
 	branches := ParseBranches("abc\trefs/heads/zeta\ndef\trefs/heads/main\nghi\trefs/heads/alpha\n")
 	if !reflect.DeepEqual(branches, []string{"main", "alpha", "zeta"}) {
 		t.Fatalf("ParseBranches(main) = %v", branches)
 	}
 
-	// Incompatible goleveldb chain data blocks `deploy` for go-zenon-v1 before touching host.
-	cfg.ZnnDir = t.TempDir()
-	if err := os.MkdirAll(filepath.Join(cfg.ZnnDir, "nom"), 0o700); err != nil {
-		t.Fatal(err)
+	root := t.TempDir()
+	cfg.ZnnDir = filepath.Join(root, "znn")
+	cfg.WorkDir = filepath.Join(root, "work")
+	cfg.InstallDir = filepath.Join(root, "bin")
+	calls := filepath.Join(root, "calls")
+	tools := filepath.Join(root, "tools")
+	t.Setenv("CALLS", calls)
+	write := func(path, text string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), mode); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(cfg.ZnnDir, "nom", "CURRENT"), []byte("MANIFEST"), 0o600); err != nil {
-		t.Fatal(err)
+	// The official repository, whose name and module path match v0.0.x.
+	const goMod = "module github.com/zenon-network/go-zenon\nrequire github.com/cockroachdb/pebble/v2 v2.1.7\n"
+	write(filepath.Join(root, "go.mod"), goMod, 0o644)
+	t.Setenv("GO_MOD", filepath.Join(root, "go.mod"))
+	write(filepath.Join(tools, "git"), `#!/bin/sh
+case "$1$3" in
+  -Cshow) cat "$GO_MOD" ;;
+  -Crev-parse) echo 1111111111111111111111111111111111111111 ;;
+  clone*) for last; do :; done
+    [ "$2" = --quiet ] || { mkdir -p "$last/build"; cp "$GO_MOD" "$last/go.mod"; } ;;
+  *) exit 1 ;;
+esac
+`, 0o755)
+	write(filepath.Join(tools, "systemctl"), "#!/bin/sh\necho \"systemctl $1\" >> \"$CALLS\"\nexit 1\n", 0o755)
+	for _, tool := range []string{"make", "gcc"} {
+		write(filepath.Join(tools, tool), "#!/bin/sh\n", 0o755)
 	}
-	err := Run(cfg, "https://github.com/0x3639/go-zenon-v1.git", "")
-	if err == nil || !strings.Contains(err.Error(), "incompatible") {
-		t.Fatalf("expected incompatible storage error, got %v", err)
+	write(cfg.GoBinary(), `#!/bin/sh
+echo "go CGO_ENABLED=$CGO_ENABLED" >> "$CALLS"
+while [ "$1" != -o ]; do shift; done
+echo replacement > "$2"
+`, 0o755)
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	if kind, err := SourceKind(context.Background(), OfficialRepoURL, "main"); err != nil || kind != validator.KindGoZenon {
+		t.Fatalf("SourceKind = %s %v", kind, err)
+	}
+
+	write(filepath.Join(cfg.ZnnDir, "nom", "CURRENT"), "MANIFEST", 0o600)
+	// No node installed: the chain directories have to be moved first.
+	if err := Run(cfg, OfficialRepoURL, "main"); err == nil || !strings.Contains(err.Error(), "leftover chain data") {
+		t.Fatalf("leftover data not refused: %v", err)
+	}
+	// A node is installed: it needs an upgrade with a restore point.
+	write(cfg.BinaryPath(), "original", 0o755)
+	if err := Run(cfg, OfficialRepoURL, "main"); err == nil || !strings.Contains(err.Error(), "upgrade-node --repo "+OfficialRepoURL+" --branch main --resync") {
+		t.Fatalf("chain data not protected: %v", err)
+	}
+	if got, err := os.ReadFile(calls); err == nil {
+		t.Fatalf("host changed before refusal: %s", got)
+	}
+	// The built source is checked again before the service is stopped.
+	if err := CloneAndBuild(cfg, OfficialRepoURL, "main"); err == nil || !strings.Contains(err.Error(), "cannot be used by go-zenon") {
+		t.Fatalf("built node accepted over v0.0.x data: %v", err)
+	}
+	if got, _ := os.ReadFile(calls); string(got) != "go CGO_ENABLED=0\n" {
+		t.Fatalf("calls = %q", got)
+	}
+	if got, _ := os.ReadFile(cfg.BinaryPath()); string(got) != "original" {
+		t.Fatalf("installed binary replaced: %q", got)
 	}
 }

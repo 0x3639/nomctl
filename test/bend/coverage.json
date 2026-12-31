@@ -226,10 +226,11 @@
       "paths": [
         "internal/deploy/**"
       ],
-      "contract": "Complete a source build before stopping the service; quote configured paths; refuse incompatible storage-engine overwrites.",
+      "contract": "Complete a source build before stopping the service; quote configured paths; identify the node from the selected branch and refuse chain data it cannot use.",
       "laws": [
         "change_requires_validated",
-        "pebble_switch_requires_resync"
+        "pebble_switch_requires_resync",
+        "current_install_forces_resync"
       ],
       "evidence": [
         {
@@ -244,7 +245,7 @@
         },
         {
           "file": "internal/deploy/deploy_test.go",
-          "test": "TestGoZenonV1SourceDefaultsAndEngineGuard",
+          "test": "TestSourceDefaultsAndEngineGuard",
           "module": "main"
         }
       ],
@@ -292,7 +293,7 @@
       "paths": [
         "internal/execx/**"
       ],
-      "contract": "Bound command output and duration; preserve failures and interrupt semantics.",
+      "contract": "Bound command output and duration; preserve failures and interrupt semantics; let transactional commands finish after one interrupt.",
       "laws": [
         "bounded_output_empty",
         "bounded_output_exact_budget",
@@ -312,6 +313,11 @@
         {
           "file": "internal/execx/execx_test.go",
           "test": "TestInteractiveUntilInterruptForwardsSIGINT",
+          "module": "main"
+        },
+        {
+          "file": "internal/execx/execx_test.go",
+          "test": "TestRunGracefulInterruptsOnceAndWaits",
           "module": "main"
         }
       ],
@@ -623,18 +629,22 @@
       "paths": [
         "internal/nodeupgrade/**"
       ],
-      "contract": "Verify release identity and checksums, enforce storage-engine resync gates, build before downtime, confirm stop and keep matching recovery material.",
+      "contract": "Verify release identity and checksums, never offer v0.0.x tags as go-zenon releases, force a resync when installing go-zenon over any other node, build before downtime, confirm stop and keep matching recovery material.",
       "laws": [
         "change_accepts_valid",
         "change_requires_locked",
         "change_requires_recoverable",
         "change_requires_stopped",
         "change_requires_validated",
+        "empty_data_needs_no_resync",
         "engine_switch_requires_resync_approval",
+        "leaving_current_forces_resync",
         "pebble_switch_requires_resync",
         "publication_requires_verified",
         "same_engine_upgrade_needs_no_resync",
-        "upgrade_requires_restore_point"
+        "upgrade_requires_restore_point",
+        "current_install_forces_resync",
+        "current_upgrade_keeps_chain_data"
       ],
       "evidence": [
         {
@@ -663,28 +673,43 @@
           "module": "main"
         },
         {
-          "file": "internal/nodeupgrade/v1_test.go",
-          "test": "TestV1FetchChecksumAndOptionalGPG",
+          "file": "internal/nodeupgrade/release_test.go",
+          "test": "TestReleaseFetchChecksumAndOptionalGPG",
           "module": "main"
         },
         {
-          "file": "internal/nodeupgrade/v1_test.go",
+          "file": "internal/nodeupgrade/release_test.go",
           "test": "TestUpgradeEngineSwitchRequiresResyncBeforeStopping",
           "module": "main"
         },
         {
-          "file": "internal/nodeupgrade/v1_test.go",
+          "file": "internal/nodeupgrade/release_test.go",
           "test": "TestUpgradeEngineSwitchWipesChainAndPreservesWalletAndRestorePoint",
           "module": "main"
         },
         {
-          "file": "internal/nodeupgrade/v1_test.go",
-          "test": "TestUpgradeSamePebbleEnginePreservesChainDataWithoutResync",
+          "file": "internal/nodeupgrade/release_test.go",
+          "test": "TestUpgradeBetweenReleasesPreservesChainDataWithoutResync",
           "module": "main"
         },
         {
-          "file": "internal/nodeupgrade/v1_test.go",
+          "file": "internal/nodeupgrade/release_test.go",
           "test": "TestDeployReleaseFreshAndGuards",
+          "module": "main"
+        },
+        {
+          "file": "internal/nodeupgrade/release_test.go",
+          "test": "TestUpgradeFromUnofficialBuildForcesResync",
+          "module": "main"
+        },
+        {
+          "file": "internal/nodeupgrade/release_test.go",
+          "test": "TestReleaseClientSkipsLegacyReleases",
+          "module": "main"
+        },
+        {
+          "file": "internal/nodeupgrade/source_test.go",
+          "test": "TestSourceUpgradeFromLegacyRequiresResyncBeforeBuilding",
           "module": "main"
         }
       ],
@@ -1000,6 +1025,59 @@
       ]
     },
     {
+      "area": "rollback",
+      "paths": [
+        "internal/rollback/**"
+      ],
+      "contract": "Roll back only a supported node after a confirmed stop and a checked plan that matches the request; restore the node when nothing changed and leave it stopped with resume instructions when a rollback is incomplete.",
+      "laws": [
+        "change_requires_locked",
+        "change_requires_stopped",
+        "change_requires_validated",
+        "rollback_keeps_genesis",
+        "rollback_of_nothing_is_refused",
+        "rollback_removes_requested_count",
+        "rollback_requires_matching_plan",
+        "rollback_requires_stopped",
+        "rollback_requires_supported_node"
+      ],
+      "evidence": [
+        {
+          "file": "internal/rollback/rollback_test.go",
+          "test": "TestRunStopsChecksRollsBackAndRestarts",
+          "module": "main"
+        },
+        {
+          "file": "internal/rollback/rollback_test.go",
+          "test": "TestFailuresBeforeRollbackRestoreTheNode",
+          "module": "main"
+        },
+        {
+          "file": "internal/rollback/rollback_test.go",
+          "test": "TestRollbackRequiresConfirmedStop",
+          "module": "main"
+        },
+        {
+          "file": "internal/rollback/rollback_test.go",
+          "test": "TestIncompleteRollbackLeavesNodeStopped",
+          "module": "main"
+        },
+        {
+          "file": "internal/rollback/rollback_test.go",
+          "test": "TestUnsupportedNodesAreNeverStoppedOrRun",
+          "module": "main"
+        },
+        {
+          "file": "internal/rollback/rollback_test.go",
+          "test": "TestOptionsAndTarget",
+          "module": "main"
+        }
+      ],
+      "go_packages": [
+        "internal/rollback"
+      ]
+    },
+    {
       "area": "service",
       "paths": [
         "internal/service/**"
@@ -1080,7 +1158,8 @@
       "laws": [
         "change_requires_locked",
         "change_requires_validated",
-        "failed_commit_preserves_old"
+        "failed_commit_preserves_old",
+        "rollback_keeps_genesis"
       ],
       "evidence": [
         {
@@ -1106,6 +1185,21 @@
         {
           "file": "internal/tui/menu_test.go",
           "test": "TestOrchestratorNestedMenuNavigation",
+          "module": "main"
+        },
+        {
+          "file": "internal/tui/menu_test.go",
+          "test": "TestMenusDoNotMentionRetiredNames",
+          "module": "main"
+        },
+        {
+          "file": "internal/tui/menu_test.go",
+          "test": "TestReleasePromptsStateTheResync",
+          "module": "main"
+        },
+        {
+          "file": "internal/tui/menu_test.go",
+          "test": "TestRollbackPrompt",
           "module": "main"
         }
       ],
@@ -1138,7 +1232,7 @@
       "paths": [
         "internal/update/**"
       ],
-      "contract": "Verify fetched releases and atomically replace with rollback; never reuse another writer temporary file.",
+      "contract": "Verify fetched releases and atomically replace with rollback; never reuse another writer temporary file; never report v0.0.x releases to go-zenon nodes.",
       "laws": [
         "failed_commit_preserves_old",
         "publication_requires_verified",
@@ -1159,6 +1253,11 @@
           "file": "internal/update/update_test.go",
           "test": "TestSaveUsesIndependentTemporaryFile",
           "module": "main"
+        },
+        {
+          "file": "internal/update/update_test.go",
+          "test": "TestLatestReleaseTagIgnoresLegacyReleases",
+          "module": "main"
         }
       ],
       "go_packages": [
@@ -1170,9 +1269,11 @@
       "paths": [
         "internal/validator/**"
       ],
-      "contract": "Identify go-zenon vs go-zenon-v1 binaries and goleveldb vs Pebble v2 storage; reject incompatible data-only restores and unapproved cross-engine switches.",
+      "contract": "Identify go-zenon, v0.0.x and unofficial nodes from their storage engine and official module; reject incompatible data-only restores, chain data shared between different nodes and unapproved resyncs.",
       "laws": [
+        "empty_data_needs_no_resync",
         "engine_switch_requires_resync_approval",
+        "leaving_current_forces_resync",
         "leveldb_rejects_pebble_data_only",
         "matching_storage_accepted",
         "pebble_rejects_non_pebble_data_only",
@@ -1180,12 +1281,14 @@
         "same_engine_upgrade_needs_no_resync",
         "storage_mismatch_rejected",
         "unknown_storage_rejected",
-        "upgrade_requires_restore_point"
+        "upgrade_requires_restore_point",
+        "current_install_forces_resync",
+        "current_upgrade_keeps_chain_data"
       ],
       "evidence": [
         {
           "file": "internal/validator/validator_test.go",
-          "test": "TestParseKindAndRepo",
+          "test": "TestKindForTagAndGoMod",
           "module": "main"
         },
         {
@@ -1201,6 +1304,11 @@
         {
           "file": "internal/validator/validator_test.go",
           "test": "TestStorageCompatibilityAndResyncPolicy",
+          "module": "main"
+        },
+        {
+          "file": "internal/validator/validator_test.go",
+          "test": "TestInstallingOverOtherNodesStartsFromGenesis",
           "module": "main"
         }
       ],
@@ -1306,7 +1414,17 @@
         },
         {
           "file": "cmd/upgrade_node_test.go",
-          "test": "TestDeployAndPillarV1BetaFlags",
+          "test": "TestDeployAndPillarReleaseFlags",
+          "module": "main"
+        },
+        {
+          "file": "cmd/rollback_test.go",
+          "test": "TestRollbackOptions",
+          "module": "main"
+        },
+        {
+          "file": "cmd/upgrade_node_test.go",
+          "test": "TestHelpDoesNotMentionRetiredNames",
           "module": "main"
         }
       ],
@@ -1625,7 +1743,17 @@
         "pebble_switch_requires_resync",
         "same_engine_upgrade_needs_no_resync",
         "engine_switch_requires_resync_approval",
-        "upgrade_requires_restore_point"
+        "upgrade_requires_restore_point",
+        "current_install_forces_resync",
+        "leaving_current_forces_resync",
+        "current_upgrade_keeps_chain_data",
+        "empty_data_needs_no_resync",
+        "rollback_keeps_genesis",
+        "rollback_of_nothing_is_refused",
+        "rollback_removes_requested_count",
+        "rollback_requires_matching_plan",
+        "rollback_requires_stopped",
+        "rollback_requires_supported_node"
       ],
       "evidence": [
         {
@@ -1666,6 +1794,11 @@
         {
           "file": "test/bend/contract_test.go",
           "test": "TestBendStoragePolicy",
+          "module": "main"
+        },
+        {
+          "file": "test/bend/contract_test.go",
+          "test": "TestBendRollback",
           "module": "main"
         }
       ],

@@ -170,7 +170,7 @@ func Deploy(cfg config.Config, opts Options) (Result, error) {
 }
 
 // DeployWith runs a custom node deployment function (such as a prebuilt
-// go-zenon-v1 beta release deploy) and then configures the producer key.
+// prebuilt release deploy) and then configures the producer key.
 func DeployWith(cfg config.Config, deployNode func(config.Config) error, opts Options) (Result, error) {
 	if err := deployNode(cfg); err != nil {
 		return Result{}, err

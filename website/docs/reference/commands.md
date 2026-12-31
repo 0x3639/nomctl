@@ -18,12 +18,13 @@ Every menu action is a subcommand. All require root except `--help`, `--version`
 | Command | Notes |
 |---|---|
 | `nomctl deploy [--repo URL] [--branch NAME]` | [Deploy](/guide/deploy) from source |
-| `nomctl deploy --v1-beta [--version TAG] [--yes] [--resync]` | [Deploy go-zenon-v1 (early beta)](/guide/deploy#deploying-go-zenon-v1-early-beta-from-scratch) from a verified prebuilt release |
+| `nomctl deploy --release [--version TAG] [--yes] [--resync]` | [Deploy](/guide/deploy#deploying-a-release) a verified, prebuilt release |
 | `nomctl upgrade-node [--repo URL] [--branch NAME] [--resync] [--restore-point-keep DAYS_OR_indefinite] [--yes]` | [Source upgrades](/guide/upgrading#source-upgrades) (default); builds before downtime, then creates a protected restore point and installs |
-| `nomctl upgrade-node --signed [--version TAG] [--resync] [--restore-point-keep DAYS_OR_indefinite] [--yes]` | [Signed node releases](/guide/upgrading#signed-node-releases); `--version` requires `--signed` or `--v1-beta` |
-| `nomctl upgrade-node --v1-beta [--version TAG] [--resync] [--restore-point-keep DAYS_OR_indefinite] [--yes]` | [go-zenon-v1 (early beta) upgrades & switching](/guide/upgrading#go-zenon-v1-early-beta-upgrades-and-switching); requires `--resync` in `--yes` mode only when switching storage engines |
+| `nomctl upgrade-node --signed [--version TAG] [--resync] [--restore-point-keep DAYS_OR_indefinite] [--yes]` | [Signed v0.0.x releases](/guide/upgrading#signed-node-releases); `--version` requires `--release` or `--signed` |
+| `nomctl upgrade-node --release [--version TAG] [--resync] [--restore-point-keep DAYS_OR_indefinite] [--yes]` | [Release upgrades](/guide/upgrading#release-upgrades); with `--yes`, coming from v0.0.x also requires `--resync` |
 | `nomctl start` / `stop` / `restart` | [Service control](/guide/service) |
 | `nomctl logs [-f] [-n LINES]` | last 20 lines, or follow |
+| `nomctl rollback MOMENTUMS \| --height H [--dry-run] [--rebuild-cache] [--compact] [--yes]` | [Roll back](/guide/rollback) by a number of momentums, or to a height; not available on v0.0.x nodes |
 | `nomctl resync` | wipe chain data, keep wallet and config |
 | `nomctl backup [--retention-days DAYS] [--max-backups N] [--cadence DAYS] [--hour HOUR] [--schedule]` | [Backups](/guide/backups) |
 | `nomctl backup point [--keep DAYS_OR_indefinite] [--label TEXT]` | Back up chain data and znnd; record its version and hashes in a protected restore point |
@@ -73,7 +74,7 @@ Every menu action is a subcommand. All require root except `--help`, `--version`
 
 | Command | Notes |
 |---|---|
-| `nomctl pillar deploy [--v1-beta [--version TAG] [--resync]] [--yes] [--password P]` | [Deploy a Pillar](/guide/pillar): official go-zenon master (or opt-in `--v1-beta` release) + service + producer key, in one |
+| `nomctl pillar deploy [--release [--version TAG] [--resync]] [--yes] [--password P]` | [Deploy a Pillar](/guide/pillar): go-zenon master (or a prebuilt release with `--release`) + service + producer key, in one |
 | `nomctl pillar setup [--yes] [--password P]` (or `NOMCTL_PRODUCER_PASSWORD`) | [Pillar producer](/guide/pillar): create or configure the producer key, write `config.json`, restart the node |
 | `nomctl pillar status [--show-password]` | producer address, key file, which Pillar uses it |
 

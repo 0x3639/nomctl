@@ -20,8 +20,8 @@ const (
 	menuTools            Action = "tools"
 	ActionBack           Action = "back"
 	ActionUpgradeSource  Action = "upgrade-source"
-	ActionDeployV1Beta   Action = "deploy-v1-beta"
-	ActionUpgradeV1Beta  Action = "upgrade-v1-beta"
+	ActionDeployRelease  Action = "deploy-release"
+	ActionUpgradeRelease Action = "upgrade-release"
 	ActionUpgradeNomctl  Action = "upgrade-nomctl"
 	ActionWalletBackup   Action = "backup-wallet"
 	ActionWalletRestore  Action = "restore-wallet"
@@ -31,6 +31,7 @@ const (
 	ActionRestorePoint   Action = "restore-point"
 	ActionManagePoints   Action = "manage-restore-points"
 	ActionManageBackups  Action = "manage-backups"
+	ActionRollback       Action = "rollback"
 	ActionPillarStatus   Action = "pillar-status"
 	ActionPillarSetup    Action = "pillar-setup"
 	ActionMigration      Action = "migrate"
@@ -83,16 +84,17 @@ var menus = map[Action]menuDefinition{
 		{ActionBackupSchedule, "Backup status & schedule", "View results; edit, pause or resume daily backups."},
 		{ActionVerifyRecovery, "Verify recovery files", "Check backups and saved znnd; view results or schedule daily verification."},
 		{ActionBootstrap, `Restore from "trusted" bootstrap snapshot`, "Choose a publisher you trust; the snapshot hash checks integrity."},
+		{ActionRollback, "Roll back momentums", "Rewind chain data by a number of momentums without a full resync; not available on v0.0.x nodes."},
 		{ActionResync, "Resync from scratch", "Delete chain data and sync again; keep wallet and configuration."},
 	}},
 	menuInstall: {"Install & upgrade", []menuEntry{
 		{ActionMigration, "Migrate to a new device", "Preview, copy with rsync, and confirm a guarded handoff to a new server."},
 		{ActionDeploy, "Deploy a node from source", "Choose a repository and branch; build and set up the node service."},
-		{ActionDeployV1Beta, "Deploy go-zenon-v1 (early beta)", "Download a verified go-zenon-v1 release, set up the service and sync from genesis."},
-		{ActionPillarDep, "Deploy a Pillar", "Deploy official go-zenon (or opt into go-zenon-v1 early beta) and configure the producer key."},
+		{ActionDeployRelease, "Deploy a node from release", "Download a verified go-zenon release (including release candidates), set up the service and sync from genesis."},
+		{ActionPillarDep, "Deploy a Pillar", "Deploy official go-zenon and configure the producer key."},
 		{ActionUpgradeSource, "Upgrade a node from source", "Build first, then back up chain data and replace the installed binary."},
-		{ActionUpgradeNode, "Upgrade a node from signed release", "Select a go-zenon-releases version; verify its signature before upgrading."},
-		{ActionUpgradeV1Beta, "Upgrade or switch to go-zenon-v1 (early beta)", "Install a go-zenon-v1 release with a required restore point; resyncs when switching from go-zenon."},
+		{ActionUpgradeNode, "Upgrade a node from signed release", "Stay on v0.0.x: select a go-zenon-releases version and verify its signature before upgrading."},
+		{ActionUpgradeRelease, "Upgrade a node from release", "Install a verified go-zenon release with a required restore point; coming from v0.0.x, resyncs from genesis."},
 		{ActionUpgradeNomctl, "Upgrade nomctl", "Install the latest release and reopen the menu with the new version."},
 	}},
 	menuPillar: {"Pillar & orchestrator", []menuEntry{

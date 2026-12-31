@@ -550,7 +550,7 @@ func TestRunRefusesIncompatibleStorageEngineBeforeStopping(t *testing.T) {
 	stopService = func(string) error { stops++; return nil }
 	startService = func(string) error { return nil }
 	detectInstalledEngine = func(config.Config) (validator.Kind, validator.Engine) {
-		return validator.KindGoZenonV1, validator.EnginePebble
+		return validator.KindGoZenon, validator.EnginePebble
 	}
 
 	err := Run(context.Background(), cfg, Options{URL: srv.URL + "/snap.zip"})

@@ -17,14 +17,13 @@ import (
 	"github.com/0x3639/nomctl/internal/service"
 	"github.com/0x3639/nomctl/internal/tui"
 	"github.com/0x3639/nomctl/internal/ui"
-	"github.com/0x3639/nomctl/internal/validator"
 )
 
 var (
 	flagPillarPassword     string
 	flagPillarYes          bool
 	flagPillarShowPassword bool
-	flagPillarV1Beta       bool
+	flagPillarRelease      bool
 	flagPillarVersion      string
 	flagPillarResync       bool
 )
@@ -95,7 +94,7 @@ func printProducerResult(cmd *cobra.Command, res producer.Result) {
 
 var pillarDeployCmd = &cobra.Command{
 	Use:   "deploy",
-	Short: "Deploy a Pillar: build go-zenon master (or opt into --v1-beta), start, create producer key",
+	Short: "Deploy a Pillar: build go-zenon master (or use --release), start, create producer key",
 	Long: `The one-step Pillar deployment. By default, builds the official repository's
 master (github.com/zenon-network/go-zenon, whatever NOMCTL_REPO_URL and
 NOMCTL_BRANCH_NAME say), installs and starts the go-zenon service, then runs
@@ -104,11 +103,11 @@ file is configured after its password is verified, otherwise a new key is
 created and its password printed once. Rerunning on a deployed node rebuilds
 from master and restarts it.
 
-Pass --v1-beta to opt into deploying a fresh go-zenon-v1 (Early Beta) release
-instead. Do not run production Pillar keys on early beta software without
-independent review and verified cold backups. Existing node installations must
-use "nomctl upgrade-node --v1-beta" instead so a protected restore point is
-created before switching.`,
+Pass --release to deploy a prebuilt release from zenon-network/go-zenon on a
+fresh node instead; it syncs from genesis. Do not run production Pillar keys on
+a release candidate without independent review and verified cold backups.
+Existing node installations must use "nomctl upgrade-node --release" instead so
+a protected restore point is created before switching.`,
 	Args:        cobra.NoArgs,
 	Annotations: rootOnly(),
 	RunE: func(cmd *cobra.Command, _ []string) error {
@@ -121,26 +120,22 @@ created before switching.`,
 		if interactive && !flagPillarYes {
 			opts.Prompts = tui.ProducerPrompts()
 		}
-		if flagPillarV1Beta {
+		if flagPillarRelease {
 			if !interactive && !flagPillarYes {
-				return fmt.Errorf("non-interactive pillar deploy --v1-beta requires --yes")
+				return fmt.Errorf("non-interactive pillar deploy --release requires --yes")
 			}
-			client, err := nodeupgrade.NewV1Client(cfg.V1ReleaseRepo, cfg.GitHubToken)
-			if err != nil {
-				return err
-			}
-			release, err := tui.ChooseNodeReleaseFor(cmd.Context(), client, flagPillarVersion, "SELECT GO-ZENON-V1 (EARLY BETA) RELEASE:", interactive && !flagPillarYes)
+			client := nodeupgrade.NewReleaseClient(cfg.GitHubToken)
+			release, err := tui.ChooseNodeRelease(cmd.Context(), client, flagPillarVersion, interactive && !flagPillarYes)
 			if errors.Is(err, tui.ErrCancelled) {
 				return errCancelled
 			}
 			if err != nil {
 				return err
 			}
-			dataEngine, hasChainData := validator.DetectDataDir(cfg.ZnnDir)
-			needsResync := validator.UpgradeNeedsResync(dataEngine, validator.EnginePebble, hasChainData)
+			needsResync := nodeupgrade.DeployNeedsResync(cfg, client.KindFor(release))
 			allowResync := flagPillarResync
 			if !flagPillarYes {
-				ok, err := tui.ConfirmV1BetaDeploy(cfg, client.Repository(), release, needsResync, true)
+				ok, err := tui.ConfirmReleaseDeploy(cfg, client.Repository(), release, needsResync, true)
 				if errors.Is(err, tui.ErrCancelled) {
 					return errCancelled
 				}
@@ -241,21 +236,21 @@ func init() {
 	pillarSetupCmd.Flags().BoolVar(&flagPillarYes, "yes", false, "keep an existing producer configuration without asking")
 	pillarStatusCmd.Flags().BoolVar(&flagPillarShowPassword, "show-password", false, "print the key file password from config.json")
 	pillarDeployCmd.Flags().StringVar(&flagPillarPassword, "password", "", "password for the producer key (see pillar setup)")
-	pillarDeployCmd.Flags().BoolVar(&flagPillarYes, "yes", false, "keep an existing producer configuration without asking (and accept --v1-beta prompts)")
-	pillarDeployCmd.Flags().BoolVar(&flagPillarV1Beta, "v1-beta", false, "opt into deploying a go-zenon-v1 (early beta) release instead of stable go-zenon master")
-	pillarDeployCmd.Flags().StringVar(&flagPillarVersion, "version", "", "install this go-zenon-v1 release tag (requires --v1-beta)")
-	pillarDeployCmd.Flags().BoolVar(&flagPillarResync, "resync", false, "allow wiping leftover incompatible chain data (keeps wallet and config; requires --v1-beta)")
+	pillarDeployCmd.Flags().BoolVar(&flagPillarYes, "yes", false, "keep an existing producer configuration without asking (and accept --release prompts)")
+	pillarDeployCmd.Flags().BoolVar(&flagPillarRelease, "release", false, "deploy a prebuilt go-zenon release instead of building master")
+	pillarDeployCmd.Flags().StringVar(&flagPillarVersion, "version", "", "install this release tag (requires --release)")
+	pillarDeployCmd.Flags().BoolVar(&flagPillarResync, "resync", false, "approve wiping leftover chain data (keeps wallet and config; requires --release)")
 	applyFlags[pillarDeployCmd] = applyPillarDeployFlags
 	pillarCmd.AddCommand(pillarDeployCmd, pillarSetupCmd, pillarStatusCmd)
 	rootCmd.AddCommand(pillarCmd)
 }
 
 func applyPillarDeployFlags(cmd *cobra.Command) error {
-	if !flagPillarV1Beta && cmd.Flags().Changed("version") {
-		return fmt.Errorf("--version requires --v1-beta")
+	if !flagPillarRelease && cmd.Flags().Changed("version") {
+		return fmt.Errorf("--version requires --release")
 	}
-	if !flagPillarV1Beta && cmd.Flags().Changed("resync") {
-		return fmt.Errorf("--resync requires --v1-beta")
+	if !flagPillarRelease && cmd.Flags().Changed("resync") {
+		return fmt.Errorf("--resync requires --release")
 	}
 	if cmd.Flags().Changed("version") {
 		if strings.TrimSpace(flagPillarVersion) == "" {

@@ -184,10 +184,10 @@ func TestDataOnlyRestoreRefusesStorageEngineMismatchBeforeStopping(t *testing.T)
 		archive   string
 		wantErr   bool
 	}{
-		{"pebble binary rejects leveldb archive", validator.KindGoZenonV1, validator.EnginePebble, levelArchive, true},
-		{"leveldb binary rejects pebble archive", validator.KindGoZenon, validator.EngineLevelDB, pebbleArchive, true},
-		{"pebble binary accepts pebble archive", validator.KindGoZenonV1, validator.EnginePebble, pebbleArchive, false},
-		{"leveldb binary accepts leveldb archive", validator.KindGoZenon, validator.EngineLevelDB, levelArchive, false},
+		{"pebble binary rejects leveldb archive", validator.KindGoZenon, validator.EnginePebble, levelArchive, true},
+		{"leveldb binary rejects pebble archive", validator.KindLegacy, validator.EngineLevelDB, pebbleArchive, true},
+		{"pebble binary accepts pebble archive", validator.KindGoZenon, validator.EnginePebble, pebbleArchive, false},
+		{"leveldb binary accepts leveldb archive", validator.KindLegacy, validator.EngineLevelDB, levelArchive, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.Default()

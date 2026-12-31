@@ -1,9 +1,12 @@
 package cmd
 
 import (
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/0x3639/nomctl/internal/config"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
 
@@ -39,17 +42,17 @@ func TestNodeUpgradeFlags(t *testing.T) {
 		{"unattended source", []string{"--yes"}, false, false},
 		{"source overrides", []string{"--repo", "https://example.invalid/chosen.git", "--branch", "next"}, false, false},
 		{"signed picker", []string{"--signed"}, true, false},
-		{"signed version", []string{"--signed", "--version", "v1"}, true, false},
+		{"signed version", []string{"--signed", "--version", "v0.0.10"}, true, false},
 		{"unattended signed", []string{"--signed", "--yes"}, true, false},
-		{"v1 beta picker", []string{"--v1-beta"}, false, false},
-		{"v1 beta version", []string{"--v1-beta", "--version", "v0.1.0-rc1"}, false, false},
-		{"v1 beta with resync", []string{"--v1-beta", "--resync", "--yes"}, false, false},
-		{"signed and v1 beta conflict", []string{"--signed", "--v1-beta"}, true, true},
-		{"v1 beta with repo conflict", []string{"--v1-beta", "--repo", "https://example.invalid/chosen.git"}, false, true},
-		{"v1 beta with branch conflict", []string{"--v1-beta", "--branch", "main"}, false, true},
-		{"version requires signed", []string{"--version", "v1"}, false, true},
+		{"release picker", []string{"--release"}, false, false},
+		{"release version", []string{"--release", "--version", "v1.0.0-rc1"}, false, false},
+		{"release with resync", []string{"--release", "--resync", "--yes"}, false, false},
+		{"signed and release conflict", []string{"--signed", "--release"}, true, true},
+		{"release with repo conflict", []string{"--release", "--repo", "https://example.invalid/chosen.git"}, false, true},
+		{"release with branch conflict", []string{"--release", "--branch", "main"}, false, true},
+		{"version requires signed", []string{"--version", "v0.0.10"}, false, true},
 		{"empty version requires signed", []string{"--version", ""}, false, true},
-		{"signed disabled with version", []string{"--signed=false", "--version", "v1"}, false, true},
+		{"signed disabled with version", []string{"--signed=false", "--version", "v0.0.10"}, false, true},
 		{"repo with signed", []string{"--signed", "--repo", "https://example.invalid/chosen.git"}, true, true},
 		{"branch with signed", []string{"--signed", "--branch", "next"}, true, true},
 		{"empty repo", []string{"--repo", ""}, false, true},
@@ -106,7 +109,7 @@ func TestBackupScheduleCommand(t *testing.T) {
 	}
 }
 
-func TestDeployAndPillarV1BetaFlags(t *testing.T) {
+func TestDeployAndPillarReleaseFlags(t *testing.T) {
 	oldCfg := cfg
 	t.Cleanup(func() { cfg = oldCfg })
 
@@ -126,14 +129,14 @@ func TestDeployAndPillarV1BetaFlags(t *testing.T) {
 		wantErr bool
 	}{
 		{"source default", nil, false},
-		{"v1 beta release", []string{"--v1-beta"}, false},
-		{"v1 beta version and yes", []string{"--v1-beta", "--version", "v0.1.0-rc1", "--yes"}, false},
-		{"v1 beta with resync", []string{"--v1-beta", "--resync", "--yes"}, false},
-		{"version requires v1 beta", []string{"--version", "v0.1.0-rc1"}, true},
-		{"resync requires v1 beta", []string{"--resync"}, true},
-		{"v1 beta rejects repo", []string{"--v1-beta", "--repo", "https://github.com/0x3639/go-zenon-v1.git"}, true},
-		{"v1 beta rejects branch", []string{"--v1-beta", "--branch", "main"}, true},
-		{"empty version rejected", []string{"--v1-beta", "--version", " "}, true},
+		{"release", []string{"--release"}, false},
+		{"release version and yes", []string{"--release", "--version", "v1.0.0-rc1", "--yes"}, false},
+		{"release with resync", []string{"--release", "--resync", "--yes"}, false},
+		{"version requires release", []string{"--version", "v1.0.0-rc1"}, true},
+		{"resync requires release", []string{"--resync"}, true},
+		{"release rejects repo", []string{"--release", "--repo", "https://example.invalid/chosen.git"}, true},
+		{"release rejects branch", []string{"--release", "--branch", "main"}, true},
+		{"empty version rejected", []string{"--release", "--version", " "}, true},
 	} {
 		t.Run("deploy/"+tc.name, func(t *testing.T) {
 			reset(deployCmd.Flags())
@@ -153,11 +156,11 @@ func TestDeployAndPillarV1BetaFlags(t *testing.T) {
 		wantErr bool
 	}{
 		{"stable default", nil, false},
-		{"v1 beta opt-in", []string{"--v1-beta", "--version", "v0.1.0-rc1", "--yes"}, false},
-		{"v1 beta with resync", []string{"--v1-beta", "--resync", "--yes"}, false},
-		{"version requires v1 beta", []string{"--version", "v0.1.0-rc1"}, true},
-		{"resync requires v1 beta", []string{"--resync"}, true},
-		{"empty version rejected", []string{"--v1-beta", "--version", ""}, true},
+		{"release opt-in", []string{"--release", "--version", "v1.0.0-rc1", "--yes"}, false},
+		{"release with resync", []string{"--release", "--resync", "--yes"}, false},
+		{"version requires release", []string{"--version", "v1.0.0-rc1"}, true},
+		{"resync requires release", []string{"--resync"}, true},
+		{"empty version rejected", []string{"--release", "--version", ""}, true},
 	} {
 		t.Run("pillar-deploy/"+tc.name, func(t *testing.T) {
 			reset(pillarDeployCmd.Flags())
@@ -170,4 +173,26 @@ func TestDeployAndPillarV1BetaFlags(t *testing.T) {
 		})
 	}
 	reset(pillarDeployCmd.Flags())
+}
+
+// Exact versions such as v1.0.0 are fine; the node itself is just go-zenon.
+var retiredName = regexp.MustCompile(`(?i)\bv1([^.0-9]|$)|\bbeta\b`)
+
+func TestHelpDoesNotMentionRetiredNames(t *testing.T) {
+	var walk func(*cobra.Command)
+	walk = func(c *cobra.Command) {
+		text := strings.Join([]string{c.Use, c.Short, c.Long, c.Example, c.Flags().FlagUsages()}, "\n")
+		if found := retiredName.FindString(text); found != "" {
+			t.Errorf("%s: help mentions %q", c.CommandPath(), found)
+		}
+		c.Flags().VisitAll(func(f *pflag.Flag) {
+			if retiredName.MatchString(f.Name) {
+				t.Errorf("%s: flag --%s", c.CommandPath(), f.Name)
+			}
+		})
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(rootCmd)
 }

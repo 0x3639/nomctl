@@ -11,7 +11,6 @@ import (
 	"github.com/0x3639/nomctl/internal/tui"
 	"github.com/0x3639/nomctl/internal/ui"
 	"github.com/0x3639/nomctl/internal/update"
-	"github.com/0x3639/nomctl/internal/validator"
 )
 
 var flagTopInterval time.Duration
@@ -38,12 +37,11 @@ var topCmd = &cobra.Command{
 				NodeRepo:      cfg.RepoURL,
 				NodeBranch:    cfg.BranchName,
 				NodeValidator: nodeKind,
-				V1ReleaseRepo: cfg.V1ReleaseRepo,
 				GitHubToken:   cfg.GitHubToken,
 			})
 			cancel()
 			notes = update.LinesForNode(c, version, nodeVer, "")
-			if nodeKind != validator.KindGoZenonV1 {
+			if !nodeKind.IsPebble() {
 				tui.NodeRemoteCommit = c.NodeRemote
 				tui.NodeBranch = c.NodeBranch
 			}

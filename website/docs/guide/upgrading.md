@@ -1,6 +1,6 @@
 ---
 title: Upgrading
-description: "Upgrade nomctl or a node from source or a signed release, with backups and recovery guidance."
+description: "Upgrade nomctl or a node from source, a release or a signed v0.0.x release, with backups and recovery guidance."
 ---
 
 ## nomctl
@@ -30,8 +30,8 @@ The installer one-liner does the same thing and remains a fine way to upgrade; `
 
 ## The node
 
-Use **Install & upgrade** in the interactive menu to choose a source build or
-a signed release. **Before upgrading your node software, a restore point is
+Use **Install & upgrade** in the interactive menu to choose a source build,
+a [release](#release-upgrades) or a [signed v0.0.x release](#signed-node-releases). **Before upgrading your node software, a restore point is
 required.** nomctl creates it automatically during either upgrade; you do not
 need to create it separately first.
 
@@ -64,9 +64,9 @@ sudo nomctl upgrade-node --yes   # configured repository/branch, no prompts
 
 Defaults come from `NOMCTL_REPO_URL` and `NOMCTL_BRANCH_NAME`; explicit `--repo`
 and `--branch` override them. Source is the default: no mode flag is needed.
-Use `--signed` only for a signed release; `--repo` and `--branch` cannot be
-combined with it, and `--version` requires it. Non-interactive use requires
-`--yes`. GnuPG and the private-release token are not needed for source upgrades.
+Use `--release` or `--signed` to install a published release instead; `--repo` and
+`--branch` cannot be combined with them, and `--version` requires one of them.
+Non-interactive use requires `--yes`. GnuPG and the private-release token are not needed for source upgrades.
 
 The source-upgrade flow prints each step:
 
@@ -101,7 +101,7 @@ sudo nomctl upgrade-node --signed --yes                # newest published releas
 sudo nomctl upgrade-node --signed --version v0.0.10 --yes
 ```
 
-`--signed` explicitly selects the release download flow. Releases come from
+`--signed` selects signed v0.0.x releases. They come from
 [zenon-network/go-zenon-releases](https://github.com/zenon-network/go-zenon-releases),
 ordered by publication date, newest first. Prereleases are included and labelled.
 Drafts are excluded. An explicit tag can select an older version; review release
@@ -168,28 +168,41 @@ is removed. Wait for the final result before closing the terminal.
 
 Both source builds and signed releases use this same protected restore-point transaction. Before either upgrade, choose **Indefinite** (the default) or **1–30 days**. Days only mark eligibility for manual UI pruning; no restore point is deleted automatically. The CLI flag is `--restore-point-keep 7` or `--restore-point-keep indefinite`, with `NOMCTL_RESTORE_POINT_KEEP_DAYS=0` meaning indefinite. Space checks include the uncompressed copy, archive and saved binary before the service is stopped.
 
-### `go-zenon-v1` (Early Beta) upgrades and switching
+### Release upgrades
 
-Run `sudo nomctl` and choose **Install & upgrade › Upgrade or switch to go-zenon-v1 (early beta)**, or run:
+Run `sudo nomctl` and choose **Install & upgrade › Upgrade a node from release**, or run:
 
 ```bash
-sudo nomctl upgrade-node --v1-beta                          # release picker
-sudo nomctl upgrade-node --v1-beta --version v0.1.0-rc1     # exact tag
-sudo nomctl upgrade-node --v1-beta --yes                    # same-engine v1 -> v1 upgrade
-sudo nomctl upgrade-node --v1-beta --resync --yes           # switch go-zenon -> go-zenon-v1
+sudo nomctl upgrade-node --release                        # choose a release, then confirm
+sudo nomctl upgrade-node --release --version v1.0.0-rc1   # exact release tag
+sudo nomctl upgrade-node --release --resync --yes         # no prompts, from v0.0.x
 ```
 
-Releases are fetched from [`0x3639/go-zenon-v1`](https://github.com/0x3639/go-zenon-v1) (overridable with `NOMCTL_V1_RELEASE_REPO`), including prereleases, newest first. Every release archive is verified against `SHA256CHECKSUMS.txt` and GitHub's `sha256:` asset digest; whenever `SHA256CHECKSUMS.txt.asc` is present, pinned GnuPG verification against `0x3639.gpg` is automatically enforced.
+Releases come from [zenon-network/go-zenon](https://github.com/zenon-network/go-zenon/releases), newest first, including release candidates. v0.0.x versions are not listed here.
 
-- **Switching from `go-zenon` (`goleveldb`) to `go-zenon-v1` (Pebble v2)**:
-  1. Verifies the downloaded binary before stopping the running node.
-  2. Creates the required **protected restore point** containing your old `go-zenon` binary and synced `goleveldb` chain data.
-  3. While stopped, wipes `network`, `nom`, `consensus`, `cache`, and `log` while preserving `wallet/` and `config.json`.
-  4. Installs `go-zenon-v1`, starts the service to sync from genesis, finishes compressing the restore point, and observes cold-sync startup for up to 90 seconds.
-  5. **Pillar warning**: an in-place switch on a producing Pillar will miss momentums during the entire resync. For production Pillars, test on a fresh server first and keep verified cold wallet backups.
-  6. **One-step rollback**: run `sudo nomctl restore point <RESTORE_POINT_ID>` (restoring both binary and data together) to return immediately to your previous synced `go-zenon` node with zero resync.
-- **Upgrading an existing `go-zenon-v1` node** (e.g. `v0.1.0-rc1` → `v0.1.0-rc2` → `v0.1.0`):
-  - Both current data and target binary use Pebble v2, so chain data is preserved without resyncing (and `--resync` is not needed).
+**Moving from v0.0.x always requires a complete resync.** Chain data is stored in a new format, and the old data cannot be read. nomctl:
+
+1. downloads and verifies the release while your node keeps running;
+2. stops the node and creates the required restore point, with your old `znnd` and its synced chain data;
+3. wipes `nom`, `network`, `consensus`, `cache` and `log`, keeping `wallet/` and `config.json`;
+4. installs the release, starts the service and finishes the restore-point archive;
+5. watches the new sync for up to 90 seconds and reports [node health](/guide/health). The sync then continues in the background.
+
+`--yes` alone does not approve the wipe. Without `--resync`, the command stops before touching the node.
+
+:::warning[Pillars]
+
+A producing Pillar misses momentums until the resync completes. For a production Pillar, sync a second server first and keep verified cold backups of the wallet. `v1.0.0-rc1` is a release candidate for testing.
+
+:::
+
+**To go back**, restore the restore point with its saved binary: `sudo nomctl restore point RESTORE_POINT_ID`. This returns your previous node with its synced chain data, without a resync. Moving back any other way, for example with `--signed`, needs another complete resync.
+
+**Later upgrades keep the chain data.** Once the node runs one of these releases, `sudo nomctl upgrade-node --release` does not resync. That includes moving from a release candidate to the final version.
+
+Downloads are verified against `SHA256CHECKSUMS.txt` and GitHub's own SHA-256 digest. If a release also has `SHA256CHECKSUMS.txt.asc`, the signature must match the pinned key above. `v1.0.0-rc1` has no signature.
+
+The same rule covers source builds: `sudo nomctl upgrade-node --branch main` builds the same node from source and also needs `--resync` when the installed node is v0.0.x.
 
 ### Downgrading with matching data
 

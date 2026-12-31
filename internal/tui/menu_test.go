@@ -1,9 +1,15 @@
 package tui
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/0x3639/nomctl/internal/config"
+	"github.com/0x3639/nomctl/internal/deploy"
+	"github.com/0x3639/nomctl/internal/nodeupgrade"
+	"github.com/0x3639/nomctl/internal/rollback"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 func TestMenuOptions(t *testing.T) {
@@ -29,15 +35,16 @@ func TestRequestedLabelsAndReachableActions(t *testing.T) {
 		ActionCreatePoint: "Create restore point", ActionRestorePoint: "Restore from restore point", ActionManagePoints: "Manage restore points",
 		ActionBootstrap: `Restore from "trusted" bootstrap snapshot`,
 		ActionDeploy:    "Deploy a node from source", ActionUpgradeSource: "Upgrade a node from source",
-		ActionDeployV1Beta:  "Deploy go-zenon-v1 (early beta)",
-		ActionUpgradeNode:   "Upgrade a node from signed release",
-		ActionUpgradeV1Beta: "Upgrade or switch to go-zenon-v1 (early beta)",
-		ActionOrchInstall:   "Install orchestrator",
-		ActionOrchUpgrade:   "Upgrade orchestrator",
-		ActionOrchBackup:    "Backup sync data",
-		ActionOrchCopySync:  "Copy sync data to another server",
-		ActionOrchConfig:    "Edit config.json",
-		ActionOrchTemplates: "Apply sync templates",
+		ActionDeployRelease:  "Deploy a node from release",
+		ActionUpgradeNode:    "Upgrade a node from signed release",
+		ActionUpgradeRelease: "Upgrade a node from release",
+		ActionRollback:       "Roll back momentums",
+		ActionOrchInstall:    "Install orchestrator",
+		ActionOrchUpgrade:    "Upgrade orchestrator",
+		ActionOrchBackup:     "Backup sync data",
+		ActionOrchCopySync:   "Copy sync data to another server",
+		ActionOrchConfig:     "Edit config.json",
+		ActionOrchTemplates:  "Apply sync templates",
 	}
 	seen := map[Action]bool{}
 	for group, menu := range menus {
@@ -62,6 +69,74 @@ func TestRequestedLabelsAndReachableActions(t *testing.T) {
 		if !seen[action] {
 			t.Errorf("missing action %s", action)
 		}
+	}
+}
+
+func TestMenusDoNotMentionRetiredNames(t *testing.T) {
+	for group, menu := range menus {
+		for _, entry := range menu.entries {
+			text := strings.ToLower(entry.label + " " + entry.description)
+			if strings.Contains(text, "beta") || strings.Contains(text, "v1") {
+				t.Errorf("%s: %q uses a retired name", group, text)
+			}
+		}
+	}
+	for _, choice := range deploy.RepoChoices {
+		if !strings.HasSuffix(choice.URL, "/go-zenon.git") {
+			t.Errorf("unexpected repository offered: %s", choice.URL)
+		}
+	}
+}
+
+func TestReleasePromptsStateTheResync(t *testing.T) {
+	cfg := config.Default()
+	rc := nodeupgrade.Release{Tag: "v1.0.0-rc1", Prerelease: true}
+	repo := validator.GoZenonReleaseRepo
+	switching := nodeupgrade.UpgradePlan{InstalledValidator: validator.KindLegacy, TargetValidator: validator.KindGoZenon,
+		HasChainData: true, NeedsResync: true, HasProducer: true, ProducerAddress: "z1producer"}
+	got := releaseUpgradeMessage(cfg, repo, rc, switching)
+	for _, want := range []string{"v1.0.0-rc1", repo, "RELEASE CANDIDATE", "COMPLETE RESYNC REQUIRED", "PILLAR WARNING", "z1producer", "restore point"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("switch prompt lacks %q:\n%s", want, got)
+		}
+	}
+	final := nodeupgrade.Release{Tag: "v1.0.0"}
+	got = releaseUpgradeMessage(cfg, repo, final, nodeupgrade.UpgradePlan{InstalledValidator: validator.KindGoZenon, HasChainData: true})
+	if strings.Contains(got, "RELEASE CANDIDATE") || strings.Contains(got, "RESYNC REQUIRED") || !strings.Contains(got, "chain data is kept") {
+		t.Errorf("same-line upgrade prompt:\n%s", got)
+	}
+	got = releaseDeployMessage(cfg, repo, rc, true, true)
+	for _, want := range []string{"syncs from genesis", "will be wiped", "PILLAR WARNING"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("deploy prompt lacks %q:\n%s", want, got)
+		}
+	}
+	if branchLabel(validator.GoZenonRepoURL, "main") == "main" || branchLabel("https://example.invalid/fork.git", "main") != "main" {
+		t.Error("only the official repository's branches have known contents")
+	}
+}
+
+func TestReleaseTagRejectedBeforeDownload(t *testing.T) {
+	// An unusable tag is refused before GitHub is contacted.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := ChooseNodeRelease(ctx, nodeupgrade.NewReleaseClient(""), "v0.0.10", false)
+	if err == nil || !strings.Contains(err.Error(), "--signed") {
+		t.Fatalf("v0.0.x tag: %v", err)
+	}
+}
+
+func TestRollbackPrompt(t *testing.T) {
+	cfg := config.Default()
+	got := rollbackMessage(cfg, rollback.Options{Momentums: 100}, 5000, "z1producer")
+	for _, want := range []string{"Roll back 100 momentum(s)?", "Current height: 5000 (target about 4900)", "restore point", "z1producer"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, got)
+		}
+	}
+	got = rollbackMessage(cfg, rollback.Options{Height: 42, DryRun: true}, 0, "")
+	if !strings.Contains(got, "to height 42?") || !strings.Contains(got, "not changed") || strings.Contains(got, "PILLAR") || strings.Contains(got, "Current height") {
+		t.Errorf("dry-run prompt:\n%s", got)
 	}
 }
 

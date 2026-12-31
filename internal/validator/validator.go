@@ -1,25 +1,35 @@
-// Package validator identifies Zenon node implementations (go-zenon vs
-// go-zenon-v1), detects their on-disk storage engines (goleveldb vs Pebble v2),
-// and enforces storage-compatibility and resync-approval rules before
-// destructive operations touch live chain data.
+// Package validator identifies Zenon node implementations (go-zenon, the legacy
+// v0.0.x node, and unofficial builds), detects their on-disk storage engines
+// (goleveldb vs Pebble v2), and enforces storage-compatibility and
+// resync-approval rules before destructive operations touch live chain data.
+//
+// zenon-network/go-zenon publishes both go-zenon and the legacy v0.0.x node
+// under the same repository name and Go module path, so classification relies on
+// the storage engine a node is built with.
 package validator
 
 import (
 	"debug/buildinfo"
-	"fmt"
 	"os"
-	"path"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
-// Kind identifies a Zenon node implementation.
+// Kind identifies a Zenon node implementation. Values are recorded in restore
+// points and reports, so KindLegacy keeps the value older nomctl versions wrote.
 type Kind string
 
 const (
-	KindUnknown   Kind = ""
-	KindGoZenon   Kind = "go-zenon"
-	KindGoZenonV1 Kind = "go-zenon-v1"
+	KindUnknown Kind = ""
+	// KindLegacy is the original goleveldb node (v0.0.x).
+	KindLegacy Kind = "go-zenon"
+	// KindGoZenon is the official Pebble v2 node, v1.0.0-rc1 and later.
+	KindGoZenon Kind = "go-zenon-pebble"
+	// KindUnofficial is a Pebble v2 node built from any other Go module. Its
+	// chain data is never assumed to be usable by go-zenon.
+	KindUnofficial Kind = "unofficial-pebble"
 )
 
 // Engine identifies the on-disk chain database format.
@@ -31,40 +41,51 @@ const (
 	EnginePebble  Engine = "pebble"
 )
 
-// Canonical upstream coordinates for both implementations.
+// Canonical upstream coordinates. The source repository holds both nodes:
+// GoZenonBranch builds go-zenon and LegacyBranch builds v0.0.x.
 const (
-	GoZenonRepoURL     = "https://github.com/zenon-network/go-zenon.git"
-	GoZenonBranch      = "master"
-	GoZenonReleaseRepo = "zenon-network/go-zenon-releases"
-	GoZenonGoVersion   = "1.23.0"
+	GoZenonRepoURL    = "https://github.com/zenon-network/go-zenon.git"
+	LegacyBranch      = "master"
+	SignedReleaseRepo = "zenon-network/go-zenon-releases"
 
-	GoZenonV1RepoURL     = "https://github.com/0x3639/go-zenon-v1.git"
-	GoZenonV1Branch      = "main"
-	GoZenonV1ReleaseRepo = "0x3639/go-zenon-v1"
-	GoZenonV1GoVersion   = "1.26.0"
+	GoZenonBranch      = "main"
+	GoZenonReleaseRepo = "zenon-network/go-zenon"
+)
+
+const (
+	goZenonModule = "github.com/zenon-network/go-zenon"
+	pebbleModule  = "github.com/cockroachdb/pebble"
+	leveldbModule = "github.com/syndtr/goleveldb"
 )
 
 // Engine returns the storage engine used by k.
 func (k Kind) Engine() Engine {
 	switch k {
-	case KindGoZenon:
+	case KindLegacy:
 		return EngineLevelDB
-	case KindGoZenonV1:
+	case KindGoZenon, KindUnofficial:
 		return EnginePebble
 	default:
 		return EngineUnknown
 	}
 }
 
-// IsBeta reports whether k is currently an early beta implementation.
-func (k Kind) IsBeta() bool { return k == KindGoZenonV1 }
+// IsPebble reports whether k is any Pebble-based node, official or not.
+func (k Kind) IsPebble() bool { return k.Engine() == EnginePebble }
 
-// String returns a human-readable identifier for k.
+// String returns a human-readable identifier for k. Restore points can record a
+// value from an older nomctl version; those builds were never official.
 func (k Kind) String() string {
-	if k == "" {
+	switch k {
+	case KindUnknown:
 		return "unknown"
+	case KindLegacy:
+		return "go-zenon v0.0.x"
+	case KindGoZenon:
+		return "go-zenon"
+	default:
+		return "unofficial build"
 	}
-	return string(k)
 }
 
 // String returns a human-readable identifier for e.
@@ -75,46 +96,87 @@ func (e Engine) String() string {
 	return string(e)
 }
 
-// ParseKind parses a user-supplied validator name.
-func ParseKind(s string) (Kind, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "go-zenon":
-		return KindGoZenon, nil
-	case "go-zenon-v1":
-		return KindGoZenonV1, nil
+var reGoZenonMajor = regexp.MustCompile(`^` + regexp.QuoteMeta(goZenonModule) + `/v\d{1,9}$`)
+
+var reReleaseTag = regexp.MustCompile(`^v(\d{1,9})\.\d{1,9}\.\d{1,9}(?:[-+][0-9A-Za-z.+-]+)?$`)
+
+// KindForTag classifies a zenon-network/go-zenon release tag. That repository
+// also publishes v0.0.x releases, so the major version selects the node.
+func KindForTag(tag string) Kind {
+	m := reReleaseTag.FindStringSubmatch(strings.TrimSpace(tag))
+	if m == nil {
+		return KindUnknown
+	}
+	if major, err := strconv.Atoi(m[1]); err != nil {
+		return KindUnknown
+	} else if major >= 1 {
+		return KindGoZenon
+	}
+	return KindLegacy
+}
+
+// IsCurrentTag reports whether tag is a go-zenon release rather than v0.0.x.
+func IsCurrentTag(tag string) bool { return KindForTag(tag) == KindGoZenon }
+
+// KindForGoMod classifies a source tree from its go.mod. go-zenon and v0.0.x
+// share a repository name and module path, so the storage dependency decides.
+func KindForGoMod(data []byte) Kind {
+	var module string
+	var deps []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line, _, _ = strings.Cut(line, "//")
+		fields := strings.Fields(line)
+		if len(fields) > 0 && fields[0] == "require" {
+			fields = fields[1:]
+		}
+		switch {
+		case len(fields) == 2 && fields[0] == "module":
+			module = strings.Trim(fields[1], `"`)
+		case len(fields) == 2 && strings.HasPrefix(fields[1], "v"):
+			deps = append(deps, strings.Trim(fields[0], `"`))
+		}
+	}
+	kind, _ := classify(module, deps)
+	return kind
+}
+
+// classify identifies a node by its storage dependency. The module path is used
+// only to separate official Pebble nodes from unofficial ones.
+func classify(module string, deps []string) (Kind, Engine) {
+	hasPebble, hasLevelDB := false, false
+	for _, dep := range deps {
+		dep = strings.ToLower(dep)
+		if dep == pebbleModule || strings.HasPrefix(dep, pebbleModule+"/v") {
+			hasPebble = true
+		}
+		if dep == leveldbModule {
+			hasLevelDB = true
+		}
+	}
+	switch {
+	case hasPebble && !hasLevelDB:
+		if !isGoZenonModule(module) {
+			return KindUnofficial, EnginePebble
+		}
+		return KindGoZenon, EnginePebble
+	case hasLevelDB && !hasPebble:
+		return KindLegacy, EngineLevelDB
 	default:
-		return KindUnknown, fmt.Errorf("unknown validator %q (choose go-zenon or go-zenon-v1)", s)
+		return KindUnknown, EngineUnknown
 	}
 }
 
-// KindForRepo infers the validator implementation from a repository URL or
-// owner/repo slug.
-func KindForRepo(repo string) Kind {
-	s := strings.TrimSpace(strings.ToLower(repo))
-	s = strings.TrimSuffix(strings.TrimRight(s, "/"), ".git")
-	if s == "" {
-		return KindUnknown
-	}
-	base := path.Base(s)
-	switch base {
-	case "go-zenon-v1":
-		return KindGoZenonV1
-	case "go-zenon", "go-zenon-releases":
-		return KindGoZenon
-	default:
-		if strings.Contains(s, "go-zenon-v1") {
-			return KindGoZenonV1
-		}
-		if strings.Contains(s, "go-zenon") {
-			return KindGoZenon
-		}
-		return KindUnknown
-	}
+// isGoZenonModule accepts the official module path, with or without a Go major
+// version suffix. Module paths are compared exactly: a prefix match would accept
+// other repositories.
+func isGoZenonModule(module string) bool {
+	module = strings.TrimSpace(module)
+	return module == goZenonModule || reGoZenonMajor.MatchString(module)
 }
 
 // DetectBinary inspects a compiled Go executable's embedded build metadata
-// without executing it (safe on noexec filesystems). It checks the main module
-// path first and then storage dependencies to handle forks as well.
+// without executing it (safe on noexec filesystems). The linked storage engine
+// identifies the node, so forks are classified as well.
 func DetectBinary(binaryPath string) (Kind, Engine) {
 	if strings.TrimSpace(binaryPath) == "" {
 		return KindUnknown, EngineUnknown
@@ -130,33 +192,13 @@ func detectBuildInfo(info *buildinfo.BuildInfo) (Kind, Engine) {
 	if info == nil {
 		return KindUnknown, EngineUnknown
 	}
-	mainPath := strings.ToLower(strings.TrimSpace(info.Main.Path))
-	switch {
-	case mainPath == "github.com/0x3639/go-zenon-v1" || strings.HasSuffix(mainPath, "/go-zenon-v1"):
-		return KindGoZenonV1, EnginePebble
-	case strings.HasSuffix(mainPath, "/go-zenon"):
-		return KindGoZenon, EngineLevelDB
-	}
-	hasPebble, hasLevelDB := false, false
+	deps := make([]string, 0, len(info.Deps))
 	for _, dep := range info.Deps {
-		if dep == nil {
-			continue
-		}
-		p := strings.ToLower(dep.Path)
-		if p == "github.com/cockroachdb/pebble/v2" || p == "github.com/cockroachdb/pebble" {
-			hasPebble = true
-		}
-		if p == "github.com/syndtr/goleveldb" {
-			hasLevelDB = true
+		if dep != nil {
+			deps = append(deps, dep.Path)
 		}
 	}
-	if hasPebble && !hasLevelDB {
-		return KindGoZenonV1, EnginePebble
-	}
-	if hasLevelDB && !hasPebble {
-		return KindGoZenon, EngineLevelDB
-	}
-	return KindUnknown, EngineUnknown
+	return classify(info.Main.Path, deps)
 }
 
 // DetectVersionOutput classifies `znnd version` stdout when buildinfo is
@@ -165,11 +207,16 @@ func DetectVersionOutput(output string) Kind {
 	for _, line := range strings.Split(output, "\n") {
 		trimmed := strings.TrimSpace(line)
 		lower := strings.ToLower(trimmed)
-		if strings.HasPrefix(lower, "znnd version ") && strings.Contains(lower, "(commit ") {
-			return KindGoZenonV1
+		if version, _, ok := strings.Cut(strings.TrimPrefix(lower, "znnd version "), " (commit "); ok && strings.HasPrefix(lower, "znnd version ") {
+			if IsCurrentTag(version) {
+				return KindGoZenon
+			}
+			// Not an official release version: treat it as unofficial so its
+			// chain data is never carried into go-zenon.
+			return KindUnofficial
 		}
 		if strings.HasPrefix(lower, "git-commit-hash:") || strings.HasPrefix(lower, "commit hash:") {
-			return KindGoZenon
+			return KindLegacy
 		}
 	}
 	return KindUnknown
@@ -271,9 +318,9 @@ func DataCompatible(binaryEngine, dataEngine Engine) bool {
 // with dataEngine may be applied to an installed node with binaryEngine.
 //
 // Rules (mirrored in test/bend/model.bend):
-//   - Pebble binary (go-zenon-v1): requires confirmed Pebble data; LevelDB and
+//   - Pebble binary (go-zenon): requires confirmed Pebble data; LevelDB and
 //     unrecognized data are rejected.
-//   - LevelDB binary (go-zenon): rejects Pebble data; accepts LevelDB and
+//   - LevelDB binary (v0.0.x): rejects Pebble data; accepts LevelDB and
 //     legacy archives without engine markers.
 //   - Unknown binary (uninstalled or non-standard executable): allows any data
 //     since no binary engine conflict is established.
@@ -314,8 +361,28 @@ func UpgradeNeedsResync(currentEngine, targetEngine Engine, hasChainData bool) b
 	}
 }
 
+// InstallNeedsResync reports whether installing target over installed requires
+// wiping existing chain data and resyncing from genesis. It adds one rule to
+// UpgradeNeedsResync: go-zenon never shares chain data with another node, even
+// one using the same storage engine. Installing go-zenon over anything else
+// (v0.0.x, an unofficial build, or leftover data with no identified node) and
+// leaving go-zenon both start from genesis. Upgrades between go-zenon releases,
+// including from a release candidate to the final version, keep chain data.
+//
+// An unknown target imposes no wipe here; the built or downloaded binary is
+// classified again before the service stops. Mirrored in test/bend/model.bend.
+func InstallNeedsResync(installed, target Kind, currentEngine Engine, hasChainData bool) bool {
+	if !hasChainData || target == KindUnknown {
+		return false
+	}
+	if (installed == KindGoZenon) != (target == KindGoZenon) {
+		return true
+	}
+	return UpgradeNeedsResync(currentEngine, target.Engine(), hasChainData)
+}
+
 // UpgradeAllowed enforces that every node upgrade has a prepared restore point,
-// and that any engine-incompatible upgrade has explicit resync approval before
+// and that any upgrade needing a resync has explicit approval before
 // touching live chain data. Modeled directly in LAWS.bend / test/bend/model.bend.
 func UpgradeAllowed(needsResync, resyncApproved, restorePointReady bool) bool {
 	return restorePointReady && (!needsResync || resyncApproved)

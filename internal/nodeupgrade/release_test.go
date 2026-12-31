@@ -18,7 +18,7 @@ import (
 	"github.com/0x3639/nomctl/internal/validator"
 )
 
-func TestV1FetchChecksumAndOptionalGPG(t *testing.T) {
+func TestReleaseFetchChecksumAndOptionalGPG(t *testing.T) {
 	dir := t.TempDir()
 	archivePath := makeArchive(t, dir, &tar.Header{Name: "znnd-linux-amd64", Mode: 0o755, Size: 6})
 	archiveBytes, err := os.ReadFile(archivePath)
@@ -31,16 +31,13 @@ func TestV1FetchChecksumAndOptionalGPG(t *testing.T) {
 	}
 	sumsText := archiveSHA + "  znnd-linux-amd64.tar.gz\n"
 
-	t.Run("unsigned beta release verifies checksum and API digest", func(t *testing.T) {
-		client, err := NewV1Client("", "")
-		if err != nil {
-			t.Fatal(err)
-		}
+	t.Run("unsigned release verifies checksum and API digest", func(t *testing.T) {
+		client := NewReleaseClient("")
 		client.http.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
 			switch req.URL.Path {
-			case "/repos/0x3639/go-zenon-v1/releases/assets/10":
+			case "/repos/zenon-network/go-zenon/releases/assets/10":
 				return response(string(archiveBytes), 200), nil
-			case "/repos/0x3639/go-zenon-v1/releases/assets/11":
+			case "/repos/zenon-network/go-zenon/releases/assets/11":
 				return response(sumsText, 200), nil
 			default:
 				t.Fatalf("unexpected request: %s", req.URL)
@@ -48,7 +45,7 @@ func TestV1FetchChecksumAndOptionalGPG(t *testing.T) {
 			}
 		})
 		rel := Release{
-			Tag:        "v0.1.0-rc1",
+			Tag:        "v1.0.0-rc1",
 			Prerelease: true,
 			Assets: []Asset{
 				{ID: 10, Name: "znnd-linux-amd64.tar.gz", Digest: "sha256:" + archiveSHA},
@@ -66,22 +63,19 @@ func TestV1FetchChecksumAndOptionalGPG(t *testing.T) {
 	})
 
 	t.Run("mismatched API digest fails closed", func(t *testing.T) {
-		client, err := NewV1Client("", "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		client := NewReleaseClient("")
 		client.http.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
 			switch req.URL.Path {
-			case "/repos/0x3639/go-zenon-v1/releases/assets/10":
+			case "/repos/zenon-network/go-zenon/releases/assets/10":
 				return response(string(archiveBytes), 200), nil
-			case "/repos/0x3639/go-zenon-v1/releases/assets/11":
+			case "/repos/zenon-network/go-zenon/releases/assets/11":
 				return response(sumsText, 200), nil
 			default:
 				return response("", 404), nil
 			}
 		})
 		rel := Release{
-			Tag: "v0.1.0-rc1",
+			Tag: "v1.0.0-rc1",
 			Assets: []Asset{
 				{ID: 10, Name: "znnd-linux-amd64.tar.gz", Digest: "sha256:" + strings.Repeat("0", 64)},
 				{ID: 11, Name: checksumName},
@@ -92,15 +86,12 @@ func TestV1FetchChecksumAndOptionalGPG(t *testing.T) {
 		}
 	})
 
-	t.Run("signed v1 release enforces GPG when asc is present", func(t *testing.T) {
-		client, err := NewV1Client("", "")
-		if err != nil {
-			t.Fatal(err)
-		}
+	t.Run("signed release enforces GPG when asc is present", func(t *testing.T) {
+		client := NewReleaseClient("")
 		// Remove gpg from PATH so we verify SigningIfPresent enters GPG mode and fails closed.
 		t.Setenv("PATH", t.TempDir())
 		rel := Release{
-			Tag: "v0.1.0-rc2",
+			Tag: "v1.0.0-rc2",
 			Assets: []Asset{
 				{ID: 10, Name: "znnd-linux-amd64.tar.gz", Digest: "sha256:" + archiveSHA},
 				{ID: 11, Name: checksumName},
@@ -113,7 +104,7 @@ func TestV1FetchChecksumAndOptionalGPG(t *testing.T) {
 	})
 
 	t.Run("go-zenon-releases still requires asc signature", func(t *testing.T) {
-		client := NewClient("")
+		client := NewSignedClient("")
 		rel := Release{
 			Tag: "v0.0.10",
 			Assets: []Asset{
@@ -132,7 +123,7 @@ func TestUpgradeEngineSwitchRequiresResyncBeforeStopping(t *testing.T) {
 	put(t, filepath.Join(cfg.ZnnDir, "nom", "CURRENT"), "MANIFEST-000001")
 	put(t, filepath.Join(cfg.ZnnDir, "cache", "CURRENT"), "MANIFEST-000001")
 
-	err := installPreparedWithOptions(cfg, binary, "v0.1.0-rc1", validator.KindGoZenonV1, Options{AllowResync: false})
+	err := installPreparedWithOptions(cfg, binary, "v1.0.0-rc1", validator.KindGoZenon, Options{AllowResync: false})
 	if !errors.Is(err, ErrResyncRequired) {
 		t.Fatalf("expected ErrResyncRequired, got %v", err)
 	}
@@ -176,7 +167,7 @@ esac
 		return health.Report{Outcome: "syncing"}, nil
 	}
 
-	if err := installPreparedWithOptions(cfg, binary, "v0.1.0-rc1", validator.KindGoZenonV1, Options{AllowResync: true}); err != nil {
+	if err := installPreparedWithOptions(cfg, binary, "v1.0.0-rc1", validator.KindGoZenon, Options{AllowResync: true}); err != nil {
 		t.Fatalf("engine switch upgrade failed: %v", err)
 	}
 	if observedWindow != ResyncHealthWindow {
@@ -205,8 +196,17 @@ esac
 	}
 }
 
-func TestUpgradeSamePebbleEnginePreservesChainDataWithoutResync(t *testing.T) {
+// installedAs makes the fixture's plain-text installed binary look like kind.
+func installedAs(t *testing.T, kind validator.Kind) {
+	t.Helper()
+	old := detectInstalledBinary
+	t.Cleanup(func() { detectInstalledBinary = old })
+	detectInstalledBinary = func(string) (validator.Kind, validator.Engine) { return kind, kind.Engine() }
+}
+
+func TestUpgradeBetweenReleasesPreservesChainDataWithoutResync(t *testing.T) {
 	cfg, binary, _ := fixture(t)
+	installedAs(t, validator.KindGoZenon)
 	put(t, filepath.Join(cfg.ZnnDir, "nom", "OPTIONS-000001"), "pebble")
 	put(t, filepath.Join(cfg.ZnnDir, "cache", "OPTIONS-000001"), "pebble")
 
@@ -216,15 +216,70 @@ func TestUpgradeSamePebbleEnginePreservesChainDataWithoutResync(t *testing.T) {
 		return health.Report{Outcome: "healthy"}, nil
 	}
 
-	// AllowResync=false must succeed because current & target are both Pebble.
-	if err := installPreparedWithOptions(cfg, binary, "v0.1.0-rc2", validator.KindGoZenonV1, Options{AllowResync: false}); err != nil {
-		t.Fatalf("same-engine v1 upgrade failed: %v", err)
+	// AllowResync=true must not wipe either: approval is not a request.
+	for _, allow := range []bool{false, true} {
+		if err := installPreparedWithOptions(cfg, binary, "v1.0.0", validator.KindGoZenon, Options{AllowResync: allow}); err != nil {
+			t.Fatalf("release upgrade failed: %v", err)
+		}
+		if observedWindow != health.DefaultWindow {
+			t.Fatalf("health window = %s, want %s", observedWindow, health.DefaultWindow)
+		}
+		if _, err := os.Stat(filepath.Join(cfg.ZnnDir, "nom", "OPTIONS-000001")); err != nil {
+			t.Fatal("chain data was unexpectedly wiped")
+		}
 	}
-	if observedWindow != health.DefaultWindow {
-		t.Fatalf("health window = %s, want %s", observedWindow, health.DefaultWindow)
+}
+
+func TestUpgradeFromUnofficialBuildForcesResync(t *testing.T) {
+	cfg, binary, events := fixture(t)
+	installedAs(t, validator.KindUnofficial)
+	marker := filepath.Join(cfg.ZnnDir, "nom", "OPTIONS-000001")
+	put(t, marker, "pebble")
+
+	if plan := PlanUpgrade(cfg, validator.KindGoZenon); !plan.NeedsResync {
+		t.Fatal("plan hides the forced resync")
 	}
-	if _, err := os.Stat(filepath.Join(cfg.ZnnDir, "nom", "OPTIONS-000001")); err != nil {
-		t.Fatal("pebble data was unexpectedly wiped on same-engine upgrade")
+	err := installPreparedWithOptions(cfg, binary, "v1.0.0-rc1", validator.KindGoZenon, Options{})
+	if !errors.Is(err, ErrResyncRequired) {
+		t.Fatalf("expected ErrResyncRequired, got %v", err)
+	}
+	if _, statErr := os.Stat(events); !os.IsNotExist(statErr) {
+		t.Fatal("service was touched without resync approval")
+	}
+	if err := installPreparedWithOptions(cfg, binary, "v1.0.0-rc1", validator.KindGoZenon, Options{AllowResync: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("unofficial chain data was kept")
+	}
+	if got, err := os.ReadFile(filepath.Join(cfg.ZnnDir, "wallet", "secret")); err != nil || string(got) != "wallet-secret" {
+		t.Fatalf("wallet lost: %q %v", got, err)
+	}
+}
+
+func TestReleaseClientSkipsLegacyReleases(t *testing.T) {
+	client := NewReleaseClient("")
+	client.http.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/repos/zenon-network/go-zenon/releases" {
+			t.Fatalf("unexpected request: %s", r.URL)
+		}
+		return response(`[
+{"tag_name":"v0.0.11-alphanet","published_at":"2027-02-01T00:00:00Z"},
+{"tag_name":"v1.0.0-rc1","prerelease":true,"published_at":"2026-12-30T00:00:00Z"}]`, 200), nil
+	})
+	releases, err := client.List(context.Background())
+	if err != nil || len(releases) != 1 || releases[0].Tag != "v1.0.0-rc1" {
+		t.Fatalf("releases = %+v %v", releases, err)
+	}
+	if _, err := SelectIn(releases, "v0.0.11-alphanet", client.Repository()); err == nil {
+		t.Fatal("v0.0.x release selectable as a go-zenon release")
+	}
+	// A go-zenon release in the signed repository is still recognized as one.
+	if kind := NewSignedClient("").KindFor(Release{Tag: "v1.0.0"}); kind != validator.KindGoZenon {
+		t.Fatalf("signed go-zenon release = %s", kind)
+	}
+	if kind := NewSignedClient("").KindFor(Release{Tag: "v0.0.10"}); kind != validator.KindLegacy {
+		t.Fatalf("signed v0.0.x release = %s", kind)
 	}
 }
 
@@ -249,7 +304,7 @@ func TestDeployReleaseFreshAndGuards(t *testing.T) {
 	}
 	sumsText := archiveSHA + "  znnd-linux-amd64.tar.gz\n"
 	rel := Release{
-		Tag:        "v0.1.0-rc1",
+		Tag:        "v1.0.0-rc1",
 		Prerelease: true,
 		Assets: []Asset{
 			{ID: 1, Name: "znnd-linux-amd64.tar.gz", Digest: "sha256:" + archiveSHA},
@@ -258,15 +313,12 @@ func TestDeployReleaseFreshAndGuards(t *testing.T) {
 	}
 	makeClient := func(t *testing.T) *Client {
 		t.Helper()
-		c, err := NewV1Client("", "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		c := NewReleaseClient("")
 		c.http.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
 			switch req.URL.Path {
-			case "/repos/0x3639/go-zenon-v1/releases/assets/1":
+			case "/repos/zenon-network/go-zenon/releases/assets/1":
 				return response(string(archiveBytes), 200), nil
-			case "/repos/0x3639/go-zenon-v1/releases/assets/2":
+			case "/repos/zenon-network/go-zenon/releases/assets/2":
 				return response(sumsText, 200), nil
 			default:
 				return response("", 404), nil
@@ -312,6 +364,21 @@ func TestDeployReleaseFreshAndGuards(t *testing.T) {
 		err := DeployRelease(context.Background(), cfg, c, rel, DeployOptions{})
 		if !errors.Is(err, ErrAlreadyInstalled) {
 			t.Fatalf("expected ErrAlreadyInstalled, got %v", err)
+		}
+	})
+
+	t.Run("leftover pebble data is not trusted either", func(t *testing.T) {
+		root := t.TempDir()
+		cfg := config.Default()
+		cfg.InstallDir = filepath.Join(root, "bin")
+		cfg.ZnnDir = filepath.Join(root, "znn")
+		put(t, filepath.Join(cfg.ZnnDir, "nom", "OPTIONS-000001"), "unknown origin")
+		serviceExistsFn = func(string) (bool, error) { return false, nil }
+		if err := DeployRelease(context.Background(), cfg, makeClient(t), rel, DeployOptions{}); !errors.Is(err, ErrResyncRequired) {
+			t.Fatalf("expected ErrResyncRequired, got %v", err)
+		}
+		if _, err := os.Stat(cfg.BinaryPath()); !os.IsNotExist(err) {
+			t.Fatal("node installed over leftover data")
 		}
 	})
 

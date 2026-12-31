@@ -3,7 +3,9 @@ package execx
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -134,5 +136,41 @@ func TestOutputLimitedKeepsPrivateBoundedCapture(t *testing.T) {
 	}
 	if time.Since(started) > 2*time.Second {
 		t.Fatal("cancelled command took too long")
+	}
+}
+
+func TestRunGracefulInterruptsOnceAndWaits(t *testing.T) {
+	old := defaults.Stderr
+	defer func() { defaults.Stderr = old }()
+	started, startedW := io.Pipe()
+	defaults.Stderr = startedW
+	log := filepath.Join(t.TempDir(), "signals")
+	// The child keeps working after the interrupt, like a transaction would.
+	script := `trap 'echo int >> "$0"; stopping=1' INT
+echo ready >&2
+i=0
+while [ -z "$stopping" ]; do sleep 0.05; done
+sleep 0.3
+echo finished
+exit "$1"`
+	for _, code := range []string{"0", "1"} {
+		_ = os.Remove(log)
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			_, _ = started.Read(make([]byte, 16))
+			cancel()
+			cancel()
+		}()
+		out, err := New("sh", "-c", script, log, code).RunGraceful(ctx)
+		if out != "finished" {
+			t.Fatalf("exit %s: child was not allowed to finish: %q %v", code, out, err)
+		}
+		if (err != nil) != (code == "1") {
+			t.Fatalf("exit %s: err = %v", code, err)
+		}
+		if got, _ := os.ReadFile(log); string(got) != "int\n" {
+			t.Fatalf("exit %s: signals = %q, want exactly one interrupt", code, got)
+		}
+		cancel()
 	}
 }

@@ -151,7 +151,7 @@ func Write(w io.Writer, r Report, asJSON bool) error {
 	fmt.Fprintf(&out, "Check my node — %s\n", clean(r.Service))
 	fmt.Fprintf(&out, "znnd version: %s\nznnd commit:  %s\n", known(r.Identity.Version), known(r.Identity.Commit))
 	if r.Identity.Validator != validator.KindUnknown || r.Identity.StorageEngine != validator.EngineUnknown {
-		fmt.Fprintf(&out, "Validator:    %s (storage: %s)\n", known(string(r.Identity.Validator)), known(string(r.Identity.StorageEngine)))
+		fmt.Fprintf(&out, "Validator:    %s (storage: %s)\n", r.Identity.Validator, r.Identity.StorageEngine)
 	}
 	fmt.Fprintf(&out, "Installed: %s\n  SHA-256: %s\n", clean(r.Identity.Installed.Path), digestText(r.Identity.Installed))
 	fmt.Fprintf(&out, "Running:   %s\n  SHA-256: %s\n\n", known(clean(r.Identity.Running.Path)), digestText(r.Identity.Running))

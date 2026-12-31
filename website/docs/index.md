@@ -12,9 +12,9 @@ nomctl is a single static binary for deploying and operating [Zenon Network](htt
 
 | Area | Commands |
 |---|---|
-| Deploy a node from source | `deploy` |
+| Deploy a node from source, or from a release | `deploy`, `deploy --release` |
 | Control the service | `start`, `stop`, `restart`, `logs`, `resync` |
-| Back up and restore chain data | `backup`, `restore` |
+| Back up, restore and roll back chain data | `backup`, `restore`, `rollback` |
 | Watch the node | `status`, `top` |
 | Get alerted on Telegram | `alerts` |
 | Collect diagnostics to share | `support-bundle` |

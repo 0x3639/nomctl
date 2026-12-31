@@ -16,7 +16,7 @@ func BinaryInfo(path string) (version, commit string) { return savedBinaryInfo(p
 // BinaryIdentity reads version, commit, validator kind and storage engine from
 // a local executable. Build metadata is read without executing the binary so
 // detection works even on noexec filesystems; `version` output supplies
-// ldflags-injected metadata (such as go-zenon-v1's -buildvcs=false releases).
+// ldflags-injected metadata (such as go-zenon's -buildvcs=false releases).
 func BinaryIdentity(path string) (version, commit string, kind validator.Kind, engine validator.Engine) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -57,7 +57,7 @@ func validIdentityToken(value string) bool {
 func parseBinaryInfo(output string) (version, commit string) {
 	for _, line := range strings.Split(output, "\n") {
 		trimmed := strings.TrimSpace(line)
-		// go-zenon-v1 format: "znnd version v0.1.0-rc1 (commit 17e2411...)"
+		// go-zenon format: "znnd version v1.0.0-rc1 (commit 4afd420...)"
 		if strings.HasPrefix(strings.ToLower(trimmed), "znnd version ") {
 			rest := strings.TrimSpace(trimmed[len("znnd version "):])
 			if v, after, ok := strings.Cut(rest, " (commit "); ok && strings.HasSuffix(after, ")") {

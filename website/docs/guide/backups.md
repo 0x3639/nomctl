@@ -86,7 +86,7 @@ Choose **Create restore point** under **Backups & recovery**, give it an optiona
 
 The confirmation explicitly says it backs up **chain data and znnd**. nomctl records the saved znnd's version and commit hash when its `version` command or Go build metadata provides them, and always records its SHA-256 checksum. These details appear after creation, in the restore-point picker and management list, and before restoration. Missing version information, including in older restore points, is shown as **unavailable**; it does not prevent restoration. Version detection is bounded and happens before the service is stopped.
 
-Both **Upgrade a node from source** and **Upgrade a node from signed release** create a mandatory restore point before replacing the binary. Both ask for its retention choice. For unattended use:
+**Upgrade a node from source**, **Upgrade a node from signed release** and **Upgrade a node from release** create a mandatory restore point before replacing the binary. Each asks for its retention choice. For unattended use:
 
 ```bash
 sudo nomctl backup point --keep indefinite --label "Before maintenance"

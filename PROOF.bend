@@ -705,3 +705,61 @@ def Laws.upgrade_requires_restore_point(needs_resync, resync_approved):
     case False{} True{}: {==}
     case True{} False{}: {==}
     case True{} True{}: {==}
+
+def Laws.current_install_forces_resync(e):
+  match e:
+    case M.LevelDB{}: {==}
+    case M.Pebble{}: {==}
+    case M.UnknownEngine{}: {==}
+
+def Laws.leaving_current_forces_resync(e):
+  match e:
+    case M.LevelDB{}: {==}
+    case M.Pebble{}: {==}
+    case M.UnknownEngine{}: {==}
+
+def Laws.current_upgrade_keeps_chain_data():
+  {==}
+
+def Laws.empty_data_needs_no_resync(installed, target, e):
+  {==}
+
+def Laws.rollback_removes_requested_count(count, kept):
+  match count:
+    case 0n:
+      match kept:
+        case 0n: {==}
+        case 1n+k: {==}
+    case 1n+c: Laws.rollback_removes_requested_count(c, kept)
+
+def Laws.rollback_of_nothing_is_refused(frontier):
+  {==}
+
+def Laws.rollback_keeps_genesis(frontier):
+  match frontier:
+    case 0n: {==}
+    case 1n+f:
+      match f:
+        case 0n: {==}
+        case 1n+g: Laws.rollback_keeps_genesis(1n+g)
+
+def Laws.rollback_requires_supported_node(stopped, planned):
+  match stopped planned:
+    case False{} False{}: {==}
+    case False{} True{}: {==}
+    case True{} False{}: {==}
+    case True{} True{}: {==}
+
+def Laws.rollback_requires_stopped(supported, planned):
+  match supported planned:
+    case False{} False{}: {==}
+    case False{} True{}: {==}
+    case True{} False{}: {==}
+    case True{} True{}: {==}
+
+def Laws.rollback_requires_matching_plan(supported, stopped):
+  match supported stopped:
+    case False{} False{}: {==}
+    case False{} True{}: {==}
+    case True{} False{}: {==}
+    case True{} True{}: {==}

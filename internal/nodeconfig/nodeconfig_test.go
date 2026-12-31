@@ -236,8 +236,8 @@ func TestSaveAndEffective(t *testing.T) {
 	}
 }
 
-func TestValidateGoZenonV1Settings(t *testing.T) {
-	v1Cfg := `{
+func TestValidatePebbleNodeSettings(t *testing.T) {
+	pebbleCfg := `{
 		"LogLevel": "trace",
 		"SharedCacheBytes": 167772160,
 		"HotCacheBytes": 33554432,
@@ -258,12 +258,16 @@ func TestValidateGoZenonV1Settings(t *testing.T) {
 			"PeerstoreDir": ""
 		}
 	}`
-	d, err := Parse([]byte(v1Cfg))
+	d, err := Parse([]byte(pebbleCfg))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := ValidateStrict(d); err != nil {
-		t.Fatalf("valid go-zenon-v1 config rejected: %v", err)
+		t.Fatalf("valid go-zenon config rejected: %v", err)
+	}
+	badProfile, _ := Parse([]byte(`{"PlasmaProfile": "bogus"}`))
+	if err := ValidateStrict(badProfile); err == nil {
+		t.Fatal("invalid PlasmaProfile accepted")
 	}
 	badBackend, _ := Parse([]byte(`{"Net": {"P2PBackend": "bogus"}}`))
 	if err := Validate(badBackend); err == nil {

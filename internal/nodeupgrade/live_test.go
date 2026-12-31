@@ -15,7 +15,7 @@ import (
 func TestLiveReleaseDownloadAndVerification(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	client := NewClient(os.Getenv("NOMCTL_GITHUB_TOKEN"))
+	client := NewSignedClient(os.Getenv("NOMCTL_GITHUB_TOKEN"))
 	releases, err := client.List(ctx)
 	if err != nil {
 		t.Fatal(err)
