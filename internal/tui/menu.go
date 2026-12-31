@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -92,12 +93,12 @@ func Dispatch(cfg *config.Config, action Action) error {
 		return UpgradeNode(*cfg)
 	case ActionDeploy:
 		return Deploy(*cfg)
-	case ActionDeployV1Beta:
-		return DeployV1Beta(*cfg)
+	case ActionDeployRelease:
+		return DeployRelease(*cfg)
 	case ActionUpgradeSource:
 		return UpgradeSource(*cfg)
-	case ActionUpgradeV1Beta:
-		return UpgradeV1Beta(*cfg)
+	case ActionUpgradeRelease:
+		return UpgradeRelease(*cfg)
 	case ActionUpgradeNomctl:
 		return upgradeNomctl()
 	case ActionWalletBackup:
@@ -154,6 +155,8 @@ func Dispatch(cfg *config.Config, action Action) error {
 		return SupportBundle(*cfg)
 	case ActionResync:
 		return Resync(*cfg)
+	case ActionRollback:
+		return Rollback(*cfg)
 	case ActionRestore:
 		return Restore(*cfg)
 	case ActionBootstrap:
@@ -420,39 +423,42 @@ func WalletRestore(cfg config.Config) error {
 }
 
 // PillarDeploy runs the one-step Pillar deployment and prints the result.
-// Stable go-zenon master is the default; go-zenon-v1 (early beta) requires an
-// explicit opt-in and beta confirmation.
+// The first option matches what "nomctl pillar deploy" installs: v0.0.x until a
+// final go-zenon release is published. A release always asks for confirmation.
 func PillarDeploy(cfg config.Config) error {
 	if err := setupPreflight(cfg); err != nil {
 		return err
 	}
-	choice, err := Select("SELECT VALIDATOR FOR PILLAR DEPLOYMENT:", []huh.Option[string]{
-		huh.NewOption("go-zenon (recommended) — stable official master from source", string(validator.KindGoZenon)),
-		huh.NewOption("go-zenon-v1 (early beta) — prebuilt Pebble v2 release, full genesis resync", string(validator.KindGoZenonV1)),
-	})
+	ctx := context.Background()
+	client := nodeupgrade.NewReleaseClient(cfg.GitHubToken)
+	options := []huh.Option[string]{
+		huh.NewOption("go-zenon v0.0.x — official master built from source", string(validator.KindLegacy)),
+		huh.NewOption("go-zenon release — prebuilt and verified, syncs from genesis", string(validator.KindGoZenon)),
+	}
+	// Only the order depends on this lookup, so a failure keeps both choices.
+	if _, final, err := nodeupgrade.DefaultRelease(ctx, cfg, client, false); err != nil {
+		slog.Debug("final release lookup failed", "err", err)
+	} else if final {
+		slices.Reverse(options)
+	}
+	choice, err := Select("SELECT VALIDATOR FOR PILLAR DEPLOYMENT:", options)
 	if err != nil {
 		return err
 	}
-	if validator.Kind(choice) == validator.KindGoZenonV1 {
-		ctx := context.Background()
-		client, err := nodeupgrade.NewV1Client(cfg.V1ReleaseRepo, cfg.GitHubToken)
+	if validator.Kind(choice) == validator.KindGoZenon {
+		release, err := ChooseNodeRelease(ctx, client, "", true)
 		if err != nil {
 			return err
 		}
-		release, err := ChooseNodeReleaseFor(ctx, client, "", "SELECT GO-ZENON-V1 (EARLY BETA) RELEASE:", true)
-		if err != nil {
-			return err
-		}
-		dataEngine, hasChainData := validator.DetectDataDir(cfg.ZnnDir)
-		needsResync := validator.UpgradeNeedsResync(dataEngine, validator.EnginePebble, hasChainData)
-		ok, err := ConfirmV1BetaDeploy(cfg, client.Repository(), release, needsResync, true)
+		needsResync := nodeupgrade.DeployNeedsResync(cfg, client.KindFor(release))
+		ok, err := ConfirmReleaseDeploy(cfg, client.Repository(), release, needsResync, true)
 		if err != nil {
 			return err
 		}
 		if !ok {
 			return ErrCancelled
 		}
-		ui.Section(os.Stderr, "==== DEPLOY A PILLAR: go-zenon-v1 "+release.Tag+" (early beta) + producer key ====")
+		ui.Section(os.Stderr, "==== DEPLOY A PILLAR: go-zenon "+release.Tag+" + producer key ====")
 		var res producer.Result
 		err = withLock("pillar deploy", func() error {
 			var err error
@@ -611,6 +617,19 @@ func Deploy(cfg config.Config) error {
 	return withLock("deploy", func() error { return deploy.Run(cfg, repoURL, branch) })
 }
 
+// branchLabel names the node each main branch of the official repository builds.
+func branchLabel(repoURL, branch string) string {
+	if repoURL == validator.GoZenonRepoURL {
+		switch branch {
+		case validator.LegacyBranch:
+			return branch + " → go-zenon v0.0.x"
+		case validator.GoZenonBranch:
+			return branch + " → go-zenon (syncs from genesis)"
+		}
+	}
+	return branch
+}
+
 // PickSource selects a repository and branch for deployment or upgrade.
 func PickSource(cfg config.Config) (string, string, error) {
 	opts := make([]huh.Option[string], 0, len(deploy.RepoChoices)+1)
@@ -650,7 +669,7 @@ func PickSource(cfg config.Config) (string, string, error) {
 	}
 	bopts := make([]huh.Option[string], 0, len(branches))
 	for _, b := range branches {
-		bopts = append(bopts, huh.NewOption(b, b))
+		bopts = append(bopts, huh.NewOption(branchLabel(repoURL, b), b))
 	}
 	branch, err := Select("SELECT A BRANCH:", bopts)
 	if err != nil {

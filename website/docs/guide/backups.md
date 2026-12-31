@@ -86,7 +86,7 @@ Choose **Create restore point** under **Backups & recovery**, give it an optiona
 
 The confirmation explicitly says it backs up **chain data and znnd**. nomctl records the saved znnd's version and commit hash when its `version` command or Go build metadata provides them, and always records its SHA-256 checksum. These details appear after creation, in the restore-point picker and management list, and before restoration. Missing version information, including in older restore points, is shown as **unavailable**; it does not prevent restoration. Version detection is bounded and happens before the service is stopped.
 
-Both **Upgrade a node from source** and **Upgrade a node from signed release** create a mandatory restore point before replacing the binary. Both ask for its retention choice. For unattended use:
+**Upgrade a node from source**, **Upgrade a node from signed release** and **Upgrade a node from release** create a mandatory restore point before replacing the binary. Each asks for its retention choice. For unattended use:
 
 ```bash
 sudo nomctl backup point --keep indefinite --label "Before maintenance"
@@ -101,7 +101,7 @@ Restore points live under `<backup dir>/restore-points/<id>/` with the chain arc
 Choose **Restore from restore point** and select a completed point. The UI shows its saved znnd version, commit hash and SHA-256 checksum, then asks whether to also revert znnd:
 
 - **Yes — restore chain data and saved znnd** (recommended): verifies both checksums and restores the matching pair before restarting.
-- **No — restore data only; keep installed znnd**: verifies and restores the chain archive without reading or replacing either node binary. The installed znnd must support the older data; incompatible versions may fail to start.
+- **No — restore data only; keep installed znnd**: verifies and restores the chain archive without running or replacing either node binary. The installed znnd must support the older data; incompatible versions may fail to start. Data saved from a different node, for example v0.0.x data on a node installed from a [release](/guide/upgrading#release-upgrades), is refused before the service stops.
 
 Review the selected behavior and confirm. Chain-data folders created after the point are moved aside too, so they are not mixed with an older state. Wallet and `config.json` remain unchanged.
 

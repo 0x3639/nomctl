@@ -103,7 +103,7 @@ type Summary struct {
 	CPUPercent   float64 `json:"cpu_percent,omitempty"`
 	RSS          uint64  `json:"rss,omitempty"`
 	NomctlUpdate string  `json:"nomctl_update,omitempty"` // newer release tag
-	NodeUpdate   bool    `json:"node_update,omitempty"`   // branch has new commits
+	NodeUpdate   bool    `json:"node_update,omitempty"`   // newer release, or the branch has new commits
 }
 
 // HeartbeatRequest is sent on every sampling iteration.

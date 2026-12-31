@@ -445,4 +445,8 @@ func TestUpdateAvailable(t *testing.T) {
 	if !res.Firing || !strings.Contains(res.Detail, "nomctl 9.9.9 available") || !strings.Contains(res.Detail, "go-zenon master has new commits") {
 		t.Errorf("update detail: %+v", res)
 	}
+	UpdateChecker = func() UpdateInfo { return UpdateInfo{NodeRelease: "go-zenon v1.0.0 available"} }
+	if res = r.Evaluate(h, rc); !res.Firing || res.Detail != "go-zenon v1.0.0 available" {
+		t.Errorf("release detail: %+v", res)
+	}
 }

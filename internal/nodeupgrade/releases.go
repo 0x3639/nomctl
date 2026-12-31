@@ -1,28 +1,29 @@
-// Package nodeupgrade installs verified go-zenon and go-zenon-v1 releases and
+// Package nodeupgrade installs verified go-zenon and signed v0.0.x releases and
 // builds source upgrades with restore-point and storage-engine protection.
 package nodeupgrade
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/0x3639/nomctl/internal/validator"
 )
 
+// ErrNoReleases means the repository has no release the client accepts.
+var ErrNoReleases = errors.New("no published releases found")
+
 const (
-	Repository         = validator.GoZenonReleaseRepo
-	V1Repository       = validator.GoZenonV1ReleaseRepo
+	SignedRepository   = validator.SignedReleaseRepo
+	ReleaseRepository  = validator.GoZenonReleaseRepo
 	SigningFingerprint = "310A0EAEA8449754CF17E8BBF6B82D1155879DAB"
 	keyURL             = "https://github.com/0x3639.gpg"
 	checksumName       = "SHA256CHECKSUMS.txt"
@@ -43,75 +44,37 @@ const (
 
 // ReleaseSpec binds a Client to one GitHub release repository and verification policy.
 type ReleaseSpec struct {
-	Repository         string
-	Validator          validator.Kind
+	Repository string
+	Validator  validator.Kind
+	// AcceptTag limits which published tags are offered. nil accepts all.
+	AcceptTag          func(tag string) bool
 	Signing            SigningPolicy
 	SigningFingerprint string
 	KeyURL             string
 }
 
-// GoZenonReleaseSpec returns the specification for signed go-zenon releases.
-func GoZenonReleaseSpec() ReleaseSpec {
+// SignedReleaseSpec returns the specification for signed v0.0.x releases.
+func SignedReleaseSpec() ReleaseSpec {
 	return ReleaseSpec{
-		Repository:         Repository,
-		Validator:          validator.KindGoZenon,
+		Repository:         SignedRepository,
+		Validator:          validator.KindLegacy,
 		Signing:            SigningRequired,
 		SigningFingerprint: SigningFingerprint,
 		KeyURL:             keyURL,
 	}
 }
 
-// GoZenonV1ReleaseSpec returns the specification for go-zenon-v1 beta releases.
-// An empty repo defaults to 0x3639/go-zenon-v1.
-func GoZenonV1ReleaseSpec(repo string) (ReleaseSpec, error) {
-	normalized, err := NormalizeRepo(repo, V1Repository)
-	if err != nil {
-		return ReleaseSpec{}, err
-	}
+// GoZenonReleaseSpec returns the specification for go-zenon releases. The same
+// repository also publishes v0.0.x, which must never be offered here.
+func GoZenonReleaseSpec() ReleaseSpec {
 	return ReleaseSpec{
-		Repository:         normalized,
-		Validator:          validator.KindGoZenonV1,
+		Repository:         ReleaseRepository,
+		Validator:          validator.KindGoZenon,
+		AcceptTag:          validator.IsCurrentTag,
 		Signing:            SigningIfPresent,
 		SigningFingerprint: SigningFingerprint,
 		KeyURL:             keyURL,
-	}, nil
-}
-
-var reGHPart = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
-
-// NormalizeRepo validates an owner/repo slug or GitHub URL, falling back to
-// defaultRepo when input is empty.
-func NormalizeRepo(input, defaultRepo string) (string, error) {
-	s := strings.TrimSpace(input)
-	if s == "" {
-		s = defaultRepo
 	}
-	if strings.ContainsAny(s, " \t\r\n?#") {
-		return "", fmt.Errorf("invalid GitHub repository %q", input)
-	}
-	if strings.Contains(s, "://") {
-		u, err := url.Parse(s)
-		if err != nil {
-			return "", fmt.Errorf("invalid GitHub repository %q: %w", input, err)
-		}
-		if (u.Scheme != "https" && u.Scheme != "http") || !strings.EqualFold(u.Host, "github.com") {
-			return "", fmt.Errorf("release repository must live on github.com (got %q)", input)
-		}
-		s = strings.TrimPrefix(u.Path, "/")
-	} else if strings.HasPrefix(strings.ToLower(s), "github.com/") {
-		s = s[len("github.com/"):]
-	}
-	s = strings.TrimSuffix(strings.Trim(s, "/"), ".git")
-	parts := strings.Split(s, "/")
-	if len(parts) != 2 {
-		return "", fmt.Errorf("invalid GitHub repository %q: expected owner/repo", input)
-	}
-	for _, part := range parts {
-		if !reGHPart.MatchString(part) || part == "." || part == ".." || strings.Contains(part, "..") {
-			return "", fmt.Errorf("invalid GitHub repository %q", input)
-		}
-	}
-	return parts[0] + "/" + parts[1], nil
 }
 
 type Asset struct {
@@ -144,19 +107,14 @@ type Client struct {
 	token string
 }
 
-// NewClient constructs a client for the signed go-zenon release repository.
-func NewClient(token string) *Client {
-	return NewClientFor(GoZenonReleaseSpec(), token)
+// NewSignedClient constructs a client for the signed v0.0.x release repository.
+func NewSignedClient(token string) *Client {
+	return NewClientFor(SignedReleaseSpec(), token)
 }
 
-// NewV1Client constructs a client for go-zenon-v1 releases (defaulting to
-// 0x3639/go-zenon-v1 when repo is empty).
-func NewV1Client(repo, token string) (*Client, error) {
-	spec, err := GoZenonV1ReleaseSpec(repo)
-	if err != nil {
-		return nil, err
-	}
-	return NewClientFor(spec, token), nil
+// NewReleaseClient constructs a client for go-zenon releases.
+func NewReleaseClient(token string) *Client {
+	return NewClientFor(GoZenonReleaseSpec(), token)
 }
 
 // NewClientFor constructs a client for an explicit ReleaseSpec.
@@ -187,7 +145,17 @@ func (c *Client) Spec() ReleaseSpec { return c.spec }
 // Repository returns the owner/repo slug bound to c.
 func (c *Client) Repository() string { return c.spec.Repository }
 
-// List returns all non-draft releases in publication order, newest first.
+// KindFor returns the node implementation release installs. The version decides,
+// so a go-zenon release is recognized in either release repository; other tags
+// fall back to the repository's usual node.
+func (c *Client) KindFor(release Release) validator.Kind {
+	if validator.IsCurrentTag(release.Tag) {
+		return validator.KindGoZenon
+	}
+	return c.spec.Validator
+}
+
+// List returns the non-draft releases c accepts in publication order, newest first.
 func (c *Client) List(ctx context.Context) ([]Release, error) {
 	slog.Info("Listing available releases from " + c.spec.Repository + "...")
 	var releases []Release
@@ -204,14 +172,14 @@ func (c *Client) List(ctx context.Context) ([]Release, error) {
 			return nil, fmt.Errorf("read releases: %w", err)
 		}
 		for _, r := range batch {
-			if !r.Draft && r.Tag != "" {
+			if !r.Draft && r.Tag != "" && (c.spec.AcceptTag == nil || c.spec.AcceptTag(r.Tag)) {
 				releases = append(releases, r)
 			}
 		}
 		if len(batch) < 100 {
 			sort.SliceStable(releases, func(i, j int) bool { return releases[i].effectiveTime().After(releases[j].effectiveTime()) })
 			if len(releases) == 0 {
-				return nil, fmt.Errorf("no published releases found in %s", c.spec.Repository)
+				return nil, fmt.Errorf("%w for %s in %s", ErrNoReleases, c.spec.Validator, c.spec.Repository)
 			}
 			return releases, nil
 		}
@@ -221,7 +189,7 @@ func (c *Client) List(ctx context.Context) ([]Release, error) {
 
 // Select defaults to the most recently published release when tag is empty.
 func Select(releases []Release, tag string) (Release, error) {
-	return SelectIn(releases, tag, Repository)
+	return SelectIn(releases, tag, SignedRepository)
 }
 
 // SelectIn selects tag from releases, reporting repo on not-found errors.

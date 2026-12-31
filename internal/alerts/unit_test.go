@@ -23,10 +23,10 @@ func TestExecPathQuoting(t *testing.T) {
 
 func TestUnitText(t *testing.T) {
 	cfg := config.Default()
-	cfg.ServiceName, cfg.ZnnDir = "custom-node", "/srv/zenon"
+	cfg.ServiceName, cfg.ZnnDir, cfg.InstallDir = "custom-node", "/srv/zenon", "/opt/zenon/bin"
 	u := UnitText("/usr/local/bin/nomctl", cfg)
 	for _, want := range []string{"ExecStart=/usr/local/bin/nomctl alerts run", "Restart=always", "RuntimeDirectory=nomctl", "WantedBy=multi-user.target", "NOMCTL_SKIP_PREFLIGHT=true",
-		`Environment="NOMCTL_SERVICE_NAME=custom-node"`, `Environment="NOMCTL_ZNN_DIR=/srv/zenon"`, `Environment="NOMCTL_BACKUP_DIR=/backup"`} {
+		`Environment="NOMCTL_SERVICE_NAME=custom-node"`, `Environment="NOMCTL_ZNN_DIR=/srv/zenon"`, `Environment="NOMCTL_BACKUP_DIR=/backup"`, `Environment="NOMCTL_INSTALL_DIR=/opt/zenon/bin"`} {
 		if !strings.Contains(u, want) {
 			t.Errorf("unit missing %q:\n%s", want, u)
 		}

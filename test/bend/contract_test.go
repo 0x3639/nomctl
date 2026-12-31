@@ -17,6 +17,7 @@ import (
 	"github.com/0x3639/nomctl/internal/nodeconfig"
 	"github.com/0x3639/nomctl/internal/orchestrator"
 	"github.com/0x3639/nomctl/internal/resync"
+	"github.com/0x3639/nomctl/internal/rollback"
 	"github.com/0x3639/nomctl/internal/service"
 	"github.com/0x3639/nomctl/internal/validator"
 )
@@ -192,5 +193,43 @@ func TestBendStoragePolicy(t *testing.T) {
 	}
 	for _, v := range vectors(t, "upgrade_allowed", 3, 8) {
 		compare(t, v, bit(validator.UpgradeAllowed(v.Args[0] == 1, v.Args[1] == 1, v.Args[2] == 1)))
+	}
+	kinds := []validator.Kind{validator.KindLegacy, validator.KindGoZenon, validator.KindUnofficial, validator.KindUnknown}
+	for _, v := range vectors(t, "install_resync", 4, len(kinds)*len(kinds)*len(engines)*2) {
+		a := v.Args
+		compare(t, v, bit(validator.InstallNeedsResync(kinds[a[0]], kinds[a[1]], engines[a[2]], a[3] == 1)))
+	}
+	for _, v := range vectors(t, "saved_data", 2, len(kinds)*len(kinds)) {
+		compare(t, v, bit(validator.SavedDataAllowed(kinds[v.Args[0]], kinds[v.Args[1]])))
+	}
+}
+
+func TestBendDefaultRelease(t *testing.T) {
+	t.Parallel()
+	tags := []string{"v0.0.10", "v1.0.0", "nightly"}
+	for _, v := range vectors(t, "final_release", 3, len(tags)*4) {
+		tag := tags[v.Args[0]]
+		if v.Args[2] == 1 {
+			tag += "-rc1"
+		}
+		compare(t, v, bit(validator.FinalRelease(tag, v.Args[1] == 1)))
+	}
+	for _, v := range vectors(t, "deploys_release", 3, 8) {
+		compare(t, v, bit(validator.DeploysRelease(v.Args[0] == 1, v.Args[1] == 1, v.Args[2] == 1)))
+	}
+}
+
+func TestBendRollback(t *testing.T) {
+	t.Parallel()
+	for _, v := range vectors(t, "rollback_target", 2, 13*14) {
+		target, ok := rollback.Target(uint64(v.Args[0]), uint64(v.Args[1]))
+		got := int(target)
+		if ok != (target > 0) {
+			got = -1 // The model's 0 means refused, never an accepted height 0.
+		}
+		compare(t, v, got)
+	}
+	for _, v := range vectors(t, "rollback_allowed", 3, 8) {
+		compare(t, v, bit(rollback.Allowed(v.Args[0] == 1, v.Args[1] == 1, v.Args[2] == 1)))
 	}
 }

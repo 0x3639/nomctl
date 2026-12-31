@@ -35,6 +35,8 @@ sudo nomctl resync
 
 Stops the node and verifies it has stopped, deletes `network`, `nom`, `consensus` and `log` under the data directory, and starts it again if it was running, starting or reloading. A node that was already stopping or stopped stays stopped. The wallet directory and `config.json` are kept. The command-line form does not ask for confirmation, matching the old non-interactive mode; the menu does.
 
+You can also [roll back a number of momentums](/guide/rollback) instead of starting over. v0.0.x nodes do not support this.
+
 ## Locking
 
-`start`, `stop`, `restart`, `backup`, `restore`, `bootstrap`, `resync` and `deploy` hold an exclusive lock on `/run/nomctl.lock` for their duration, whether started from the menu, the command line or scheduled backups. A second operation that would overlap fails immediately with a message naming the running one.
+`start`, `stop`, `restart`, `backup`, `restore`, `bootstrap`, `rollback`, `resync` and `deploy` hold an exclusive lock on `/run/nomctl.lock` for their duration, whether started from the menu, the command line or scheduled backups. A second operation that would overlap fails immediately with a message naming the running one.

@@ -8,29 +8,48 @@ import (
 	"testing"
 )
 
-func TestParseKindAndRepo(t *testing.T) {
-	if got, err := ParseKind("go-zenon"); err != nil || got != KindGoZenon || got.Engine() != EngineLevelDB || got.IsBeta() {
-		t.Fatalf("go-zenon: %v %v", got, err)
+func TestKindForTagAndGoMod(t *testing.T) {
+	for tag, want := range map[string]Kind{
+		"v1.0.0-rc1":         KindGoZenon,
+		"v1.0.0":             KindGoZenon,
+		"v2.3.4":             KindGoZenon,
+		"v0.0.10":            KindLegacy,
+		"v0.0.10-alphanet":   KindLegacy,
+		"v0.1.0-rc2":         KindLegacy,
+		"1.0.0":              KindUnknown,
+		"v1":                 KindUnknown,
+		"v1.0":               KindUnknown,
+		"nightly":            KindUnknown,
+		"v1.0.0-rc1; reboot": KindUnknown,
+		"":                   KindUnknown,
+	} {
+		if got := KindForTag(tag); got != want {
+			t.Errorf("KindForTag(%q) = %q, want %q", tag, got, want)
+		}
 	}
-	if got, err := ParseKind("GO-ZENON-V1"); err != nil || got != KindGoZenonV1 || got.Engine() != EnginePebble || !got.IsBeta() {
-		t.Fatalf("go-zenon-v1: %v %v", got, err)
+
+	// zenon-network/go-zenon uses one module path for both nodes; only the
+	// storage dependency differs between its master and main branches.
+	for name, tc := range map[string]struct {
+		mod  string
+		want Kind
+	}{
+		"official v0.0.x":                        {"module github.com/zenon-network/go-zenon\n\ngo 1.20\n\nrequire (\n\tgithub.com/syndtr/goleveldb v1.0.1-0.20210819022825-2ae1ddf74ef7\n)\n", KindLegacy},
+		"official":                               {"module github.com/zenon-network/go-zenon\n\ngo 1.26.0\n\ntoolchain go1.26.12\n\nrequire (\n\tgithub.com/cockroachdb/pebble/v2 v2.1.7\n)\n", KindGoZenon},
+		"unofficial":                             {"module github.com/alice/my-validator\n\nrequire github.com/cockroachdb/pebble/v2 v2.1.7 // storage\n", KindUnofficial},
+		"commented out":                          {"module example.com/x\n// github.com/cockroachdb/pebble/v2 v2.1.7\n", KindUnknown},
+		"both engines":                           {"module example.com/x\nrequire (\n github.com/cockroachdb/pebble/v2 v2.1.7\n github.com/syndtr/goleveldb v1.0.0\n)\n", KindUnknown},
+		"empty":                                  {"", KindUnknown},
+		"other engine only excluded or replaced": {"module github.com/zenon-network/go-zenon\nrequire github.com/cockroachdb/pebble/v2 v2.1.7\nexclude (\n github.com/syndtr/goleveldb v1.0.0\n)\nexclude github.com/syndtr/goleveldb v1.0.1\nreplace (\n github.com/syndtr/goleveldb => ../x\n)\nretract (\n v1.0.0\n)\n", KindGoZenon},
+		"several require blocks":                 {"module github.com/zenon-network/go-zenon\nrequire (\n example.com/a v1.0.0\n)\nrequire (\n github.com/syndtr/goleveldb v1.0.0 // indirect\n)\n", KindLegacy},
+	} {
+		if got := KindForGoMod([]byte(tc.mod)); got != tc.want {
+			t.Errorf("%s: KindForGoMod = %q, want %q", name, got, tc.want)
+		}
 	}
-	if _, err := ParseKind("unknown"); err == nil {
-		t.Fatal("invalid kind accepted")
-	}
-	cases := map[string]Kind{
-		"https://github.com/0x3639/go-zenon-v1.git":     KindGoZenonV1,
-		"https://github.com/0x3639/go-zenon-v1/":        KindGoZenonV1,
-		"0x3639/go-zenon-v1":                            KindGoZenonV1,
-		"https://github.com/zenon-network/go-zenon.git": KindGoZenon,
-		"https://github.com/hypercore-one/go-zenon.git": KindGoZenon,
-		"zenon-network/go-zenon-releases":               KindGoZenon,
-		"https://github.com/example/other-project.git":  KindUnknown,
-		"": KindUnknown,
-	}
-	for repo, want := range cases {
-		if got := KindForRepo(repo); got != want {
-			t.Errorf("KindForRepo(%q) = %q, want %q", repo, got, want)
+	for kind, engine := range map[Kind]Engine{KindLegacy: EngineLevelDB, KindGoZenon: EnginePebble, KindUnofficial: EnginePebble, KindUnknown: EngineUnknown} {
+		if kind.Engine() != engine || kind.IsPebble() != (engine == EnginePebble) {
+			t.Errorf("%s: engine %q, IsPebble %v", kind, kind.Engine(), kind.IsPebble())
 		}
 	}
 }
@@ -43,16 +62,47 @@ func TestDetectBuildInfoAndVersionOutput(t *testing.T) {
 		wantEngine Engine
 	}{
 		{
-			name:       "go-zenon-v1 main module",
-			info:       &buildinfo.BuildInfo{Main: debug.Module{Path: "github.com/0x3639/go-zenon-v1"}},
-			wantKind:   KindGoZenonV1,
+			// Released binaries share the v0.0.x module path and name.
+			name: "official release",
+			info: &buildinfo.BuildInfo{
+				Main: debug.Module{Path: "github.com/zenon-network/go-zenon"},
+				Deps: []*debug.Module{{Path: "github.com/cockroachdb/pebble/v2"}},
+			},
+			wantKind:   KindGoZenon,
 			wantEngine: EnginePebble,
 		},
 		{
-			name:       "go-zenon main module",
-			info:       &buildinfo.BuildInfo{Main: debug.Module{Path: "github.com/zenon-network/go-zenon"}},
-			wantKind:   KindGoZenon,
+			name: "official v0.0.x",
+			info: &buildinfo.BuildInfo{
+				Main: debug.Module{Path: "github.com/zenon-network/go-zenon"},
+				Deps: []*debug.Module{{Path: "github.com/syndtr/goleveldb"}},
+			},
+			wantKind:   KindLegacy,
 			wantEngine: EngineLevelDB,
+		},
+		{
+			name: "official module with a Go major version suffix",
+			info: &buildinfo.BuildInfo{
+				Main: debug.Module{Path: "github.com/zenon-network/go-zenon/v2"},
+				Deps: []*debug.Module{{Path: "github.com/cockroachdb/pebble/v2"}},
+			},
+			wantKind:   KindGoZenon,
+			wantEngine: EnginePebble,
+		},
+		{
+			name: "similar module name is not official",
+			info: &buildinfo.BuildInfo{
+				Main: debug.Module{Path: "github.com/zenon-network/go-zenon-next"},
+				Deps: []*debug.Module{{Path: "github.com/cockroachdb/pebble/v2"}},
+			},
+			wantKind:   KindUnofficial,
+			wantEngine: EnginePebble,
+		},
+		{
+			name:       "module path alone proves nothing",
+			info:       &buildinfo.BuildInfo{Main: debug.Module{Path: "github.com/zenon-network/go-zenon"}},
+			wantKind:   KindUnknown,
+			wantEngine: EngineUnknown,
 		},
 		{
 			name: "fork detected via pebble dep",
@@ -60,7 +110,7 @@ func TestDetectBuildInfoAndVersionOutput(t *testing.T) {
 				Main: debug.Module{Path: "github.com/alice/my-validator"},
 				Deps: []*debug.Module{{Path: "github.com/cockroachdb/pebble/v2"}},
 			},
-			wantKind:   KindGoZenonV1,
+			wantKind:   KindUnofficial,
 			wantEngine: EnginePebble,
 		},
 		{
@@ -69,7 +119,7 @@ func TestDetectBuildInfoAndVersionOutput(t *testing.T) {
 				Main: debug.Module{Path: "github.com/alice/my-legacy-validator"},
 				Deps: []*debug.Module{{Path: "github.com/syndtr/goleveldb"}},
 			},
-			wantKind:   KindGoZenon,
+			wantKind:   KindLegacy,
 			wantEngine: EngineLevelDB,
 		},
 		{
@@ -87,11 +137,23 @@ func TestDetectBuildInfoAndVersionOutput(t *testing.T) {
 		})
 	}
 
-	if got := DetectVersionOutput("znnd version v0.1.0-rc1 (commit 17e2411f40d2644fdf11a7d2dc4cdd6b5a6e7fc5)\n"); got != KindGoZenonV1 {
-		t.Fatalf("v1 output = %q", got)
+	if got := DetectVersionOutput("znnd version v1.0.0-rc1 (commit 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e)\n"); got != KindGoZenon {
+		t.Fatalf("release output = %q", got)
 	}
-	if got := DetectVersionOutput("Version: v0.0.10\nGit-Commit-Hash: abcdef1234\n"); got != KindGoZenon {
+	if got := DetectVersionOutput("znnd version v0.1.0-rc1 (commit 17e2411f40d2644fdf11a7d2dc4cdd6b5a6e7fc5)\n"); got != KindUnofficial {
+		t.Fatalf("unofficial output = %q", got)
+	}
+	if got := DetectVersionOutput("Version: v0.0.10\nGit-Commit-Hash: abcdef1234\n"); got != KindLegacy {
 		t.Fatalf("legacy output = %q", got)
+	}
+	for kind, want := range map[Kind]string{
+		KindGoZenon: "go-zenon", KindLegacy: "go-zenon v0.0.x", KindUnofficial: "unofficial build", KindUnknown: "unknown",
+		// Restore points keep whatever an older nomctl recorded.
+		"some-older-identifier": "unofficial build",
+	} {
+		if kind.String() != want {
+			t.Errorf("Kind(%q) = %q, want %q", string(kind), kind, want)
+		}
 	}
 	if got := DetectVersionOutput("unrelated text"); got != KindUnknown {
 		t.Fatalf("unrelated = %q", got)
@@ -220,5 +282,85 @@ func TestStorageCompatibilityAndResyncPolicy(t *testing.T) {
 	}
 	if !UpgradeAllowed(false, false, true) || !UpgradeAllowed(true, true, true) {
 		t.Fatal("valid upgrades must be permitted")
+	}
+}
+
+func TestInstallingOverOtherNodesStartsFromGenesis(t *testing.T) {
+	engines := []Engine{EngineLevelDB, EnginePebble, EngineUnknown}
+	for _, engine := range engines {
+		for _, installed := range []Kind{KindLegacy, KindUnofficial, KindUnknown} {
+			if !InstallNeedsResync(installed, KindGoZenon, engine, true) {
+				t.Errorf("%s with %s data -> go-zenon kept chain data", installed, engine)
+			}
+			if InstallNeedsResync(installed, KindGoZenon, engine, false) {
+				t.Errorf("%s -> go-zenon wants to wipe an empty data directory", installed)
+			}
+		}
+		for _, target := range []Kind{KindLegacy, KindUnofficial, KindUnknown} {
+			if !InstallNeedsResync(KindGoZenon, target, engine, true) {
+				t.Errorf("go-zenon with %s data -> %s kept chain data", engine, target)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		installed, target Kind
+		engine            Engine
+		want              bool
+	}{
+		{KindGoZenon, KindGoZenon, EnginePebble, false},
+		{KindGoZenon, KindGoZenon, EngineLevelDB, true},
+		{KindLegacy, KindLegacy, EngineLevelDB, false},
+		{KindLegacy, KindLegacy, EnginePebble, true},
+		{KindUnofficial, KindUnofficial, EnginePebble, false},
+		{KindUnknown, KindLegacy, EngineUnknown, false},
+		{KindLegacy, KindUnknown, EngineLevelDB, false},
+	} {
+		if got := InstallNeedsResync(tc.installed, tc.target, tc.engine, true); got != tc.want {
+			t.Errorf("InstallNeedsResync(%s, %s, %s) = %v, want %v", tc.installed, tc.target, tc.engine, got, tc.want)
+		}
+	}
+}
+
+func TestSavedDataStaysWithItsNode(t *testing.T) {
+	for _, tc := range []struct {
+		installed, saved Kind
+		want             bool
+	}{
+		{KindGoZenon, KindGoZenon, true},
+		{KindGoZenon, KindLegacy, false},
+		{KindGoZenon, KindUnofficial, false},
+		{KindGoZenon, KindUnknown, false},
+		{KindGoZenon, "some-older-identifier", false},
+		{KindUnofficial, KindGoZenon, false},
+		{KindLegacy, KindGoZenon, false},
+		{KindLegacy, KindLegacy, true},
+		{KindLegacy, KindUnknown, true},
+		{KindUnknown, KindGoZenon, true},
+	} {
+		if got := SavedDataAllowed(tc.installed, tc.saved); got != tc.want {
+			t.Errorf("SavedDataAllowed(%s, %q) = %v, want %v", tc.installed, string(tc.saved), got, tc.want)
+		}
+	}
+}
+
+func TestFinalRelease(t *testing.T) {
+	for _, tc := range []struct {
+		tag        string
+		prerelease bool
+		want       bool
+	}{
+		{"v1.0.0", false, true},
+		{"v1.2.3", false, true},
+		{"v1.0.0", true, false},
+		{"v1.0.0-rc1", true, false},
+		{"v1.0.0-rc1", false, false},
+		{"v0.0.10-alphanet", false, false},
+		{"v0.0.11", false, false},
+		{"nightly", false, false},
+		{"", false, false},
+	} {
+		if got := FinalRelease(tc.tag, tc.prerelease); got != tc.want {
+			t.Errorf("FinalRelease(%q, %v) = %v, want %v", tc.tag, tc.prerelease, got, tc.want)
+		}
 	}
 }

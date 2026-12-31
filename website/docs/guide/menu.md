@@ -44,6 +44,7 @@ Use **Backup status & schedule** for automatic daily backups and **Create restor
 | Backup status & schedule | Shows saved settings, next run and scheduled outcomes; set up/edit retention, hour and destination, pause/resume, or refresh; no immediate backup |
 | Verify recovery files | Check backups and saved znnd; view saved results, rehearse extraction, or set up/edit/pause/resume daily verification |
 | Restore from "trusted" bootstrap snapshot | [Bootstrap](/guide/bootstrap): URL prompt, keep/discard choice and confirmation |
+| Roll back momentums | [Rollback](/guide/rollback): remove a number of momentums, after confirmation; not available on v0.0.x nodes |
 | Resync from scratch | Wipe chain data and resync, after confirmation |
 
 For bootstrap, "trusted" means a snapshot publisher you choose to trust. The
@@ -55,11 +56,11 @@ hash sidecar verifies download integrity; it does not authenticate the publisher
 |---|---|
 | Migrate to a new device | [Migration](/guide/migration): preview, transfer/resume, status, explicit handoff, or return to the original |
 | Deploy a node from source | [Deploy](/guide/deploy), with repository and branch pickers |
-| Deploy go-zenon-v1 (early beta) | [Deploy go-zenon-v1](/guide/deploy#deploying-go-zenon-v1-early-beta-from-scratch) (`nomctl deploy --v1-beta`): download a verified prebuilt release, configure the service and sync from genesis |
-| Deploy a Pillar | [Pillar deployment](/guide/pillar), defaulting to official go-zenon master (with explicit opt-in for go-zenon-v1 early beta) and producer-key setup |
+| Deploy a node from release | [Release deploy](/guide/deploy#deploying-a-release) (`nomctl deploy --release`): download a verified release, set up the service and sync from genesis |
+| Deploy a Pillar | [Pillar deployment](/guide/pillar): go-zenon master or a prebuilt release, plus producer-key setup |
 | Upgrade a node from source | [Source upgrade](/guide/upgrading#source-upgrades) (`nomctl upgrade-node`): pick a repository/branch, build before downtime, back up and install |
-| Upgrade a node from signed release | [Signed upgrade](/guide/upgrading#signed-node-releases) (`nomctl upgrade-node --signed`): choose a release, verify its signature/checksum, back up and install |
-| Upgrade or switch to go-zenon-v1 (early beta) | [go-zenon-v1 upgrade](/guide/upgrading#go-zenon-v1-early-beta-upgrades-and-switching) (`nomctl upgrade-node --v1-beta`): create a protected restore point, wipe incompatible goleveldb chain data when switching, and install |
+| Upgrade a node from signed release | [Signed upgrade](/guide/upgrading#signed-node-releases) (`nomctl upgrade-node --signed`): choose a v0.0.x release, verify its signature/checksum, back up and install |
+| Upgrade a node from release | [Release upgrade](/guide/upgrading#release-upgrades) (`nomctl upgrade-node --release`): create the required restore point, wipe chain data from a v0.0.x node after confirmation, and install |
 | Upgrade nomctl | Confirm and install the latest release, then automatically reopen its main menu |
 
 Upgrades and chain restores finish with a [post-change health report](/guide/health) and offer confirmed recovery when needed.

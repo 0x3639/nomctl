@@ -50,8 +50,9 @@ var WalletChecker func() WalletInfo
 type UpdateInfo struct {
 	NomctlLatest  string // release tag, "" when unknown
 	NomctlRunning string
-	NodeBehind    bool
+	NodeBehind    bool // v0.0.x: the branch has new commits
 	NodeBranch    string
+	NodeRelease   string // go-zenon: describes a newer release, "" when none
 }
 
 // UpdateChecker is consulted by the update_available rule (cached by the
@@ -399,8 +400,8 @@ func pillarMissed(h []metrics.Sample, cfg RuleConfig) Result {
 }
 
 // updateAvailable is informational: it fires while a newer nomctl release
-// exists or the deployed node is behind its branch, and clears after the
-// upgrade or deploy.
+// or go-zenon release exists or a v0.0.x node is behind its branch, and clears
+// after the upgrade or deploy.
 func updateAvailable(h []metrics.Sample, _ RuleConfig) Result {
 	if UpdateChecker == nil || len(h) == 0 {
 		return Result{}
@@ -409,6 +410,9 @@ func updateAvailable(h []metrics.Sample, _ RuleConfig) Result {
 	var parts []string
 	if info.NomctlLatest != "" && NewerVersion(info.NomctlLatest, info.NomctlRunning) {
 		parts = append(parts, fmt.Sprintf("nomctl %s available (running %s): sudo nomctl upgrade", strings.TrimPrefix(info.NomctlLatest, "v"), info.NomctlRunning))
+	}
+	if info.NodeRelease != "" {
+		parts = append(parts, info.NodeRelease)
 	}
 	if info.NodeBehind {
 		parts = append(parts, fmt.Sprintf("go-zenon %s has new commits: sudo nomctl upgrade-node", info.NodeBranch))

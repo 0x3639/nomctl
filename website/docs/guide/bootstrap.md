@@ -5,6 +5,8 @@ description: "Skip days of syncing: nomctl bootstrap downloads a verified chain 
 
 A fresh node syncs from genesis in days. `nomctl bootstrap` replaces the chain data with a published snapshot instead, so the node is in sync within minutes. It is the Go port of the hypercore restore-from-bootstrap script.
 
+The built-in snapshot is for v0.0.x nodes. A [node deployed from a release](/guide/deploy#deploying-a-release) stores chain data in a different format, so nomctl refuses the snapshot before stopping the node; that node syncs from genesis.
+
 ```bash
 sudo nomctl bootstrap                      # the built-in snapshot URL
 sudo nomctl bootstrap https://host/path/bootstrap-20260901.zip

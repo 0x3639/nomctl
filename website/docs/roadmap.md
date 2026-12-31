@@ -164,11 +164,11 @@ Completion means secrets are redacted, malformed changes are refused, and revert
 
 ### R13 — Recover a stalled or forked node
 
-**Designing; not implemented.** Support replaying 5, 10 or a checked custom number of recent momentums, and fork recovery to a known-good common ancestor height/hash. The intended workflow is: verify the updated go-zenon/znnd build, stop production, preserve a verified recovery point, rewind offline, replay on the intended branch, then explicitly resume production after branch and health checks pass.
+**Partly available.** [`nomctl rollback`](/guide/rollback) removes a chosen number of recent momentums and syncs forward again. Still being designed: controlled replay, and fork recovery to a known-good common ancestor height/hash. The intended workflow is: verify the updated go-zenon/znnd build, stop production, preserve a verified recovery point, rewind offline, replay on the intended branch, then explicitly resume production after branch and health checks pass.
 
 The update and rewind share one maintenance window; the producer must not start between them. Fork recovery also needs an expected checkpoint and a reviewed reconnection plan so advancing on the wrong branch cannot be reported as success. This changes local node state, not network history.
 
-Current znnd has internal rollback machinery but the examined release does not expose an administrative rewind command. A supported, version-matched engine interface and a persistent non-producing replay mode are prerequisites. Available history and tested engine limits bound custom depth; there is no promise of unlimited rollback. Design: `docs/superpowers/specs/2026-11-17-chain-recovery-design.md`.
+v0.0.x nodes have no administrative rewind command. For replay and fork recovery, a supported, version-matched engine interface and a persistent non-producing replay mode are prerequisites. Available history and tested engine limits bound custom depth; there is no promise of unlimited rollback. Design: `docs/superpowers/specs/2026-11-17-chain-recovery-design.md`.
 
 The next implementation slice is an offline inspector in go-zenon, followed by candidate rewind and controlled replay. The proposed engine contract also requires production to be disabled before key loading and peer/checkpoint restrictions during fork recovery; changing seed nodes alone does not restrict discovery. Interface and acceptance details: `docs/superpowers/specs/2026-11-17-rewind-engine-contract.md`.
 

@@ -439,11 +439,11 @@ law unknown_storage_rejected:
 law matching_storage_accepted:
   {(M.data_compatible(M.LevelDB{}, M.LevelDB{}) && M.data_compatible(M.Pebble{}, M.Pebble{})) == True{} : Bool}
 
-# A Pebble v2 validator (go-zenon-v1) rejects goleveldb and unknown data-only restores or snapshots.
+# A Pebble v2 validator (go-zenon) rejects goleveldb and unknown data-only restores or snapshots.
 law pebble_rejects_non_pebble_data_only:
   {(M.data_only_allowed(M.Pebble{}, M.LevelDB{}) || M.data_only_allowed(M.Pebble{}, M.UnknownEngine{})) == False{} : Bool}
 
-# A goleveldb validator (go-zenon) rejects Pebble v2 data-only restores or snapshots.
+# A goleveldb validator (go-zenon v0.0.x) rejects Pebble v2 data-only restores or snapshots.
 law leveldb_rejects_pebble_data_only:
   {M.data_only_allowed(M.LevelDB{}, M.Pebble{}) == False{} : Bool}
 
@@ -465,3 +465,88 @@ law upgrade_requires_restore_point:
   for +needs_resync: Bool
   for +resync_approved: Bool
   {M.upgrade_allowed(needs_resync, resync_approved, False{}) == False{} : Bool}
+
+# Installing go-zenon over any other node's chain data always resyncs, whatever engine wrote it.
+law current_install_forces_resync:
+  for +e: M.Engine
+  {(M.install_needs_resync(M.Original{}, M.Current{}, e, True{}) && (M.install_needs_resync(M.Unofficial{}, M.Current{}, e, True{}) && M.install_needs_resync(M.UnknownNode{}, M.Current{}, e, True{}))) == True{} : Bool}
+
+# Leaving go-zenon for v0.0.x, an unofficial build or an unidentified node never carries its chain data along.
+law leaving_current_forces_resync:
+  for +e: M.Engine
+  {(M.install_needs_resync(M.Current{}, M.Original{}, e, True{}) && (M.install_needs_resync(M.Current{}, M.Unofficial{}, e, True{}) && M.install_needs_resync(M.Current{}, M.UnknownNode{}, e, True{}))) == True{} : Bool}
+
+# go-zenon never opens chain data saved from another node on its own, even with the same storage engine.
+law current_rejects_other_saved_data:
+  {(M.saved_data_allowed(M.Current{}, M.Original{}) || (M.saved_data_allowed(M.Current{}, M.Unofficial{}) || M.saved_data_allowed(M.Current{}, M.UnknownNode{}))) == False{} : Bool}
+
+# No other identified node opens go-zenon chain data on its own.
+law other_nodes_reject_current_saved_data:
+  {(M.saved_data_allowed(M.Original{}, M.Current{}) || M.saved_data_allowed(M.Unofficial{}, M.Current{})) == False{} : Bool}
+
+# Upgrades between go-zenon releases, release candidates included, keep Pebble chain data.
+law current_upgrade_keeps_chain_data:
+  {M.install_needs_resync(M.Current{}, M.Current{}, M.Pebble{}, True{}) == False{} : Bool}
+
+# Without chain data there is nothing to wipe.
+law empty_data_needs_no_resync:
+  for +installed: M.Node
+  for +target: M.Node
+  for +e: M.Engine
+  {M.install_needs_resync(installed, target, e, False{}) == False{} : Bool}
+
+# Either sign of a release candidate, the prerelease flag or a version suffix, keeps it from being final.
+law release_candidate_is_never_final:
+  for +node: M.Node
+  for +other: Bool
+  {(M.final_release(node, True{}, other) || M.final_release(node, other, True{})) == False{} : Bool}
+
+# A v0.0.x or unrecognized release is never taken for a final go-zenon release.
+law other_release_is_never_final:
+  for +prerelease: Bool
+  for +suffixed: Bool
+  {(M.final_release(M.Original{}, prerelease, suffixed) || M.final_release(M.UnknownNode{}, prerelease, suffixed)) == False{} : Bool}
+
+# On a fresh server without a chosen source, a deploy installs the final release.
+law final_release_is_deployed_by_default:
+  {M.deploys_release(False{}, False{}, M.final_release(M.Current{}, False{}, False{})) == True{} : Bool}
+
+# A chosen source or an installed node is never replaced by the default release.
+law default_release_respects_operator:
+  for +other: Bool
+  for +final: Bool
+  {(M.deploys_release(True{}, other, final) || M.deploys_release(other, True{}, final)) == False{} : Bool}
+
+# A rollback removes exactly the requested number of momentums.
+law rollback_removes_requested_count:
+  for +count: Nat
+  for +kept: Nat
+  {M.rollback_target(Nat.add(1n+count, kept), 1n+count) == kept : Nat}
+
+# A rollback of nothing is refused.
+law rollback_of_nothing_is_refused:
+  for +frontier: Nat
+  {M.rollback_target(frontier, 0n) == 0n : Nat}
+
+# A rollback never removes every momentum, so genesis always remains.
+law rollback_keeps_genesis:
+  for +frontier: Nat
+  {M.rollback_target(frontier, frontier) == 0n : Nat}
+
+# Chain data is never rolled back by a node without a rollback command.
+law rollback_requires_supported_node:
+  for +stopped: Bool
+  for +planned: Bool
+  {M.rollback_allowed(False{}, stopped, planned) == False{} : Bool}
+
+# Chain data is never rolled back while the service may be running.
+law rollback_requires_stopped:
+  for +supported: Bool
+  for +planned: Bool
+  {M.rollback_allowed(supported, False{}, planned) == False{} : Bool}
+
+# Chain data is never rolled back unless the checked plan matches the request.
+law rollback_requires_matching_plan:
+  for +supported: Bool
+  for +stopped: Bool
+  {M.rollback_allowed(supported, stopped, False{}) == False{} : Bool}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/0x3639/nomctl/internal/backup"
 	"github.com/0x3639/nomctl/internal/config"
@@ -184,10 +185,10 @@ func TestDataOnlyRestoreRefusesStorageEngineMismatchBeforeStopping(t *testing.T)
 		archive   string
 		wantErr   bool
 	}{
-		{"pebble binary rejects leveldb archive", validator.KindGoZenonV1, validator.EnginePebble, levelArchive, true},
-		{"leveldb binary rejects pebble archive", validator.KindGoZenon, validator.EngineLevelDB, pebbleArchive, true},
-		{"pebble binary accepts pebble archive", validator.KindGoZenonV1, validator.EnginePebble, pebbleArchive, false},
-		{"leveldb binary accepts leveldb archive", validator.KindGoZenon, validator.EngineLevelDB, levelArchive, false},
+		{"pebble binary rejects leveldb archive", validator.KindGoZenon, validator.EnginePebble, levelArchive, true},
+		{"leveldb binary rejects pebble archive", validator.KindLegacy, validator.EngineLevelDB, pebbleArchive, true},
+		{"pebble binary accepts pebble archive", validator.KindGoZenon, validator.EnginePebble, pebbleArchive, false},
+		{"leveldb binary accepts leveldb archive", validator.KindLegacy, validator.EngineLevelDB, levelArchive, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.Default()
@@ -211,6 +212,71 @@ func TestDataOnlyRestoreRefusesStorageEngineMismatchBeforeStopping(t *testing.T)
 				}
 				if stops != 0 {
 					t.Fatalf("service stopped despite storage engine mismatch")
+				}
+			}
+		})
+	}
+}
+
+// Both nodes use Pebble here, so only the node that wrote the data tells them
+// apart. The refusal must come before the service is stopped.
+func TestDataOnlyRestorePointRefusesAnotherNodesData(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		installed validator.Kind
+		saved     validator.Kind
+		wantErr   bool
+	}{
+		{"unofficial data on go-zenon", validator.KindGoZenon, validator.KindUnofficial, true},
+		{"kind recorded by an older nomctl", validator.KindGoZenon, "some-older-identifier", true},
+		{"go-zenon data on an unofficial build", validator.KindUnofficial, validator.KindGoZenon, true},
+		{"go-zenon data on go-zenon", validator.KindGoZenon, validator.KindGoZenon, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.ZnnDir, cfg.BackupDir, cfg.MinFreeSpaceKB = t.TempDir(), t.TempDir(), 0
+			archive := tgz(t, dir("./"), dir("./nom/"), file("./nom/OPTIONS-000001", "opt"), file("./nom/000001.sst", "x"))
+			id := cfg.ServiceName + "_point_20260101-000000-000000001"
+			point := filepath.Join(backup.RestorePointsDir(cfg), id)
+			if err := os.MkdirAll(point, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			p := backup.RestorePoint{ID: id, Service: cfg.ServiceName, Dir: point, CreatedAt: time.Now(), Complete: true, BinaryValidator: tc.saved, StorageEngine: validator.EnginePebble}
+			metadata, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(point, "point.json"), metadata, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			sum, err := backup.SHA256File(archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(archive, p.ArchivePath()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(backup.HashPath(p.ArchivePath()), []byte(sum+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			oldStop, oldStart, oldDetect := stopService, startService, detectInstalledEngine
+			t.Cleanup(func() { stopService, startService, detectInstalledEngine = oldStop, oldStart, oldDetect })
+			stops := 0
+			stopService = func(string) error { stops++; return nil }
+			startService = func(string) error { return nil }
+			detectInstalledEngine = func(config.Config) (validator.Kind, validator.Engine) {
+				return tc.installed, validator.EnginePebble
+			}
+			err = RunRestorePointWithOptions(cfg, id, RestorePointOptions{DataOnly: true})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("restore = %v, wantErr = %v", err, tc.wantErr)
+			}
+			if tc.wantErr && (stops != 0 || !strings.Contains(err.Error(), "saved from another node")) {
+				t.Fatalf("stops = %d, err = %v", stops, err)
+			}
+			if tc.wantErr {
+				if err := PointWithHealth(cfg, id, RestorePointOptions{DataOnly: true}); err == nil || stops != 0 || !strings.Contains(err.Error(), "saved from another node") {
+					t.Fatalf("with health: stops = %d, err = %v", stops, err)
 				}
 			}
 		})

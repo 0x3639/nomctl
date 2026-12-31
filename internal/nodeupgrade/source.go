@@ -9,7 +9,6 @@ import (
 
 	"github.com/0x3639/nomctl/internal/config"
 	"github.com/0x3639/nomctl/internal/deploy"
-	"github.com/0x3639/nomctl/internal/validator"
 )
 
 // FromSource builds while the node runs, then uses the same backup/install
@@ -34,21 +33,24 @@ func FromSourceWithOptions(ctx context.Context, cfg config.Config, repoURL, bran
 		repoURL = cfg.RepoURL
 	}
 	if branch == "" {
-		branch = deploy.DefaultBranchForRepo(cfg, repoURL)
+		branch = cfg.BranchName
 	}
-	targetKind := validator.KindForRepo(repoURL)
-	if plan := PlanUpgrade(cfg, targetKind); plan.NeedsResync && !opts.AllowResync {
-		return resyncRequiredError(plan.currentEngine(), plan.TargetEngine)
-	}
-	buildCfg := cfg
-	buildCfg.GoVersion = deploy.GoVersionForRepo(cfg, repoURL)
-	if err := os.MkdirAll(buildCfg.WorkDir, 0o755); err != nil {
+	if err := os.MkdirAll(cfg.WorkDir, 0o755); err != nil {
 		return err
 	}
 	slog.Info("Preparing source build dependencies while the node keeps running...")
 	if err := deploy.InstallDependencies(); err != nil {
 		return err
 	}
+	targetKind, err := deploy.SourceKind(ctx, repoURL, branch)
+	if err != nil {
+		return err
+	}
+	if plan := PlanUpgrade(cfg, targetKind); plan.NeedsResync && !opts.AllowResync {
+		return resyncRequiredError(plan.InstalledValidator, targetKind)
+	}
+	buildCfg := cfg
+	buildCfg.GoVersion = deploy.GoVersionForKind(cfg, targetKind)
 	slog.Info("Preparing the Go toolchain...")
 	if err := deploy.InstallGo(buildCfg); err != nil {
 		return err
@@ -67,4 +69,17 @@ func FromSourceWithOptions(ctx context.Context, cfg config.Config, repoURL, bran
 	}
 	slog.Info(fmt.Sprintf("Source build ready: %s at %s (commit %s)", repoURL, branch, commit))
 	return installPreparedWithOptions(cfg, binary, "source commit "+commit, targetKind, opts)
+}
+
+// PlanSourceUpgrade reports what building branch of repoURL would do to the
+// installed node. When the source cannot be inspected yet no resync is announced;
+// the upgrade checks it again before building and before downtime.
+func PlanSourceUpgrade(ctx context.Context, cfg config.Config, repoURL, branch string) UpgradePlan {
+	kind, err := deploy.SourceKind(ctx, repoURL, branch)
+	if err != nil {
+		slog.Debug("source inspection failed", "err", err)
+	}
+	plan := PlanUpgrade(cfg, kind)
+	plan.NeedsResync = plan.NeedsResync && err == nil
+	return plan
 }

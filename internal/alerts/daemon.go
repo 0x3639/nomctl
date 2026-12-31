@@ -272,7 +272,7 @@ func Summarize(s metrics.Sample, now time.Time, nomctlVersion string, upd Update
 	if upd.NomctlLatest != "" && NewerVersion(upd.NomctlLatest, upd.NomctlRunning) {
 		sum.NomctlUpdate = upd.NomctlLatest
 	}
-	sum.NodeUpdate = upd.NodeBehind
+	sum.NodeUpdate = upd.NodeBehind || upd.NodeRelease != ""
 	if !n.Reachable {
 		sum.State = "rpc unreachable"
 	}

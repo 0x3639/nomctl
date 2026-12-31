@@ -176,7 +176,7 @@ func (p RestorePoint) BinaryDescription() string {
 	}
 	desc := fmt.Sprintf("znnd version: %s\nCommit hash: %s\nSHA-256: %s", available(p.BinaryVersion), available(p.BinaryCommit), available(p.BinarySHA256))
 	if p.BinaryValidator != validator.KindUnknown || p.StorageEngine != validator.EngineUnknown {
-		desc += fmt.Sprintf("\nValidator: %s (storage: %s)", available(string(p.BinaryValidator)), available(string(p.StorageEngine)))
+		desc += fmt.Sprintf("\nValidator: %s (storage: %s)", p.BinaryValidator, p.StorageEngine)
 	}
 	return desc
 }

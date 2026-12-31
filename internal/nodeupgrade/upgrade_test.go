@@ -81,6 +81,7 @@ case "$1" in
   [ -z "$FAIL_START" ] || exit 1
   echo active > "$TEST_STATE"
   [ -z "$INACTIVE_AFTER_START" ] || echo inactive > "$TEST_STATE"
+  mkdir -p "$TEST_DATA/nom"
   echo after-upgrade > "$TEST_DATA/nom/state" ;;
  *) exit 1 ;;
 esac

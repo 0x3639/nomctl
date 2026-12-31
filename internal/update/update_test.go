@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -225,7 +226,7 @@ func TestSaveUsesIndependentTemporaryFile(t *testing.T) {
 	}
 }
 
-func TestNewerReleaseAndV1UpdateLines(t *testing.T) {
+func TestNewerReleaseAndUpdateLines(t *testing.T) {
 	cases := []struct {
 		cand, run string
 		want      bool
@@ -236,7 +237,7 @@ func TestNewerReleaseAndV1UpdateLines(t *testing.T) {
 		{"v0.1.0-rc1", "v0.1.0-rc1", false},
 		{"v0.1.0-rc1", "v0.1.0", false},
 		{"v0.2.0-rc1", "v0.1.0", true},
-		{"v0.1.0-rc2", "0.0.1-v1", true},
+		{"v0.1.0-rc2", "0.0.1-dev", true},
 	}
 	for _, tc := range cases {
 		if got := NewerRelease(tc.cand, tc.run); got != tc.want {
@@ -245,16 +246,48 @@ func TestNewerReleaseAndV1UpdateLines(t *testing.T) {
 	}
 
 	c := Check{
-		NodeValidator: validator.KindGoZenonV1,
-		V1Latest:      "v0.1.0-rc2",
+		NodeValidator: validator.KindGoZenon,
+		ReleaseLatest: "v1.0.0-rc2",
 		NodeBranch:    "master",
 		NodeRemote:    "deadbeef1234567",
 	}
-	lines := LinesForNode(c, "0.17.0", "v0.1.0-rc1", "17e2411")
-	if len(lines) != 1 || !strings.Contains(lines[0], "go-zenon-v1 v0.1.0-rc2 available") || !strings.Contains(lines[0], "--v1-beta") {
-		t.Fatalf("v1 update lines = %v", lines)
+	lines := LinesForNode(c, "0.17.0", "v1.0.0-rc1", "4afd420")
+	if len(lines) != 1 || !strings.Contains(lines[0], "go-zenon v1.0.0-rc2 available") || !strings.HasSuffix(lines[0], "upgrade-node --release") {
+		t.Fatalf("release update lines = %v", lines)
 	}
-	if got := LinesForNode(c, "0.17.0", "v0.1.0-rc2", "17e2411"); len(got) != 0 {
-		t.Fatalf("up-to-date v1 should not warn: %v", got)
+	if got := LinesForNode(c, "0.17.0", "v1.0.0-rc2", "4afd420"); len(got) != 0 {
+		t.Fatalf("up-to-date node should not warn: %v", got)
+	}
+	// Unofficial builds are pointed at the official release.
+	c.NodeValidator = validator.KindUnofficial
+	if lines = LinesForNode(c, "0.17.0", "v0.1.0-rc2", "17e2411"); len(lines) != 1 || !strings.Contains(lines[0], "resyncs from genesis") {
+		t.Fatalf("unofficial update lines = %v", lines)
 	}
 }
+
+func TestLatestReleaseTagIgnoresLegacyReleases(t *testing.T) {
+	old := HTTP
+	t.Cleanup(func() { HTTP = old })
+	body := `[
+{"tag_name":"v0.0.11-alphanet","published_at":"2027-02-01T00:00:00Z"},
+{"tag_name":"v1.0.0-rc9","draft":true,"published_at":"2027-01-09T00:00:00Z"},
+{"tag_name":"v1.0.0-rc1","published_at":"2026-12-30T00:00:00Z"},
+{"tag_name":"v1.0.0-rc2","published_at":"2027-01-05T00:00:00Z"}]`
+	HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/repos/zenon-network/go-zenon/releases" {
+			t.Fatalf("unexpected request: %s", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
+	})}
+	if tag, err := LatestReleaseTag(context.Background(), ""); err != nil || tag != "v1.0.0-rc2" {
+		t.Fatalf("latest release = %q %v", tag, err)
+	}
+	body = `[{"tag_name":"v0.0.11-alphanet","published_at":"2027-02-01T00:00:00Z"}]`
+	if tag, err := LatestReleaseTag(context.Background(), ""); err == nil {
+		t.Fatalf("v0.0.x offered as a go-zenon release: %q", tag)
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

@@ -261,3 +261,74 @@ def upgrade_allowed(needs_resync: Bool, resync_approved: Bool, restore_point_rea
   match needs_resync:
     case False{}: restore_point_ready
     case True{}: restore_point_ready && resync_approved
+
+# Which node a binary is. Original is v0.0.x and Current is go-zenon today;
+# Unofficial shares Current's storage engine but not its chain data.
+type Node is Data:
+  Original{}
+  Current{}
+  Unofficial{}
+  UnknownNode{}
+
+def node_engine(node: Node) -> Engine:
+  match node:
+    case Original{}: LevelDB{}
+    case Current{}: Pebble{}
+    case Unofficial{}: Pebble{}
+    case UnknownNode{}: UnknownEngine{}
+
+# Chain data never moves between Current and another node, in either direction,
+# even when the replacement cannot be identified.
+# All other replacements follow the storage engine rule above.
+def replaced_chain_unusable(installed: Node, target: Node, current_engine: Engine) -> Bool:
+  match installed target:
+    case Current{} UnknownNode{}: True{}
+    case _ UnknownNode{}: False{}
+    case Current{} Current{}: upgrade_needs_resync(current_engine, node_engine(Current{}), True{})
+    case _ Current{}: True{}
+    case Current{} _: True{}
+    case _ Original{}: upgrade_needs_resync(current_engine, node_engine(Original{}), True{})
+    case _ Unofficial{}: upgrade_needs_resync(current_engine, node_engine(Unofficial{}), True{})
+
+def install_needs_resync(installed: Node, target: Node, current_engine: Engine, has_data: Bool) -> Bool:
+  has_data && replaced_chain_unusable(installed, target, current_engine)
+
+# Whether an installed node may open data saved by another without its binary.
+# An unidentified installed node establishes no conflict.
+def saved_data_allowed(installed: Node, saved: Node) -> Bool:
+  match installed saved:
+    case UnknownNode{} _: True{}
+    case Current{} Current{}: True{}
+    case Current{} _: False{}
+    case _ Current{}: False{}
+    case _ _: True{}
+
+# A published release is final only without the prerelease flag and without a
+# version suffix such as -rc1. v0.0.x releases never count.
+def final_release(node: Node, prerelease: Bool, suffixed: Bool) -> Bool:
+  match node prerelease suffixed:
+    case Current{} False{} False{}: True{}
+    case _ _ _: False{}
+
+# Whether a deploy without --release installs the final release instead of
+# building from source.
+def deploys_release(source_chosen: Bool, node_installed: Bool, final: Bool) -> Bool:
+  match source_chosen node_installed:
+    case False{} False{}: final
+    case _ _: False{}
+
+# Height left after removing count momentums; 0n means the request is refused.
+# Height 1 is genesis and is never removed.
+def subtract(n: Nat, count: Nat) -> Nat:
+  match n count:
+    case 0n _: 0n
+    case 1n+p 0n: 1n+p
+    case 1n+p 1n+c: subtract(p, c)
+
+def rollback_target(frontier: Nat, count: Nat) -> Nat:
+  match count:
+    case 0n: 0n
+    case 1n+c: subtract(frontier, 1n+c)
+
+def rollback_allowed(supported: Bool, stopped: Bool, planned: Bool) -> Bool:
+  supported && (stopped && planned)

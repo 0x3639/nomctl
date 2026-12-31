@@ -1,37 +1,59 @@
 ---
 title: Deploy
-description: "How nomctl deploy builds znnd from source, installs Go, writes the go-zenon systemd unit, and how to choose a repository and branch."
+description: "How nomctl deploy installs a go-zenon release or builds znnd from source, writes the go-zenon systemd unit, and how to choose a repository and branch."
 ---
 
-`nomctl deploy` builds the node from source and sets up its systemd service, or installs a prebuilt `go-zenon-v1` (Early Beta) release with `--v1-beta`.
+`nomctl deploy` installs the node and sets up its systemd service. `--release` lets you choose a prebuilt go-zenon release, and `--repo` or `--branch` builds from source.
 
 ```bash
 sudo nomctl deploy [--repo URL] [--branch NAME]
-sudo nomctl deploy --v1-beta [--version TAG] [--yes] [--resync]
+sudo nomctl deploy --release [--version TAG] [--yes] [--resync]
 ```
 
-## Deploying `go-zenon-v1` (Early Beta) from scratch
+## Which node is installed
 
-To install a prebuilt [`0x3639/go-zenon-v1`](https://github.com/0x3639/go-zenon-v1) binary on a fresh server without installing a Go toolchain:
+| `nomctl deploy` without options | Result |
+| --- | --- |
+| Server without a node, before the final go-zenon v1.0.0 | Builds v0.0.x from `master` |
+| Server without a node, once a final release is published | Installs the newest final release |
+| Server with a node | [Rebuilds from source](#redeploying); the node is never switched |
+
+nomctl checks for a final release each time, so the change needs no nomctl update. Release candidates never become the default. If the check fails, the deploy stops instead of silently installing v0.0.x.
+
+Any of these keeps a source build: `--repo`, `--branch`, or a `NOMCTL_REPO_URL` or `NOMCTL_BRANCH_NAME` that differs from the default. To build v0.0.x after the final release, use `sudo nomctl deploy --branch master`.
+
+On a terminal, nomctl asks before it installs the final release; `--yes` skips the question. If the server still holds chain data from an earlier node, a script must pass `--release --version TAG --resync --yes` to approve wiping it.
+
+## Deploying a release
+
+Releases come from [zenon-network/go-zenon](https://github.com/zenon-network/go-zenon/releases), starting with `v1.0.0-rc1`. On a server without a node:
 
 ```bash
-sudo nomctl deploy --v1-beta                      # interactive release picker
-sudo nomctl deploy --v1-beta --version v0.1.0-rc1 # exact release tag
-sudo nomctl deploy --v1-beta --yes                # newest published release
+sudo nomctl deploy --release                       # choose a release
+sudo nomctl deploy --release --version v1.0.0-rc1  # exact release tag
+sudo nomctl deploy --release --yes                 # newest published release
 ```
 
-Or open `sudo nomctl` and choose **Install & upgrade › Deploy go-zenon-v1 (early beta)**.
+Or run `sudo nomctl` and choose **Install & upgrade › Deploy a node from release**. No Go toolchain is installed.
 
-- **Verification**: every archive is verified against `SHA256CHECKSUMS.txt` (and GitHub's `sha256:` asset digest). Whenever a release also publishes `SHA256CHECKSUMS.txt.asc`, pinned GnuPG verification against `0x3639.gpg` is automatically enforced.
-- **Storage & sync**: `go-zenon-v1` uses CockroachDB **Pebble v2** rather than `goleveldb`, so a fresh node performs a complete sync from genesis (existing `go-zenon` bootstrap snapshots are `goleveldb` and will be refused).
-- **Existing installations**: if a node service or binary is already installed, `deploy --v1-beta` refuses to overwrite it without a backup—use `sudo nomctl upgrade-node --v1-beta` instead so a protected restore point is captured before switching. If only leftover `goleveldb` chain data remains with no service installed, `--resync` approves wiping chain folders while preserving `wallet/` and `config.json`.
-- **Building `go-zenon-v1` from source**: `nomctl deploy --repo https://github.com/0x3639/go-zenon-v1.git` is also supported and automatically selects Go `1.26.0`, branch `main`, and `CGO_ENABLED=0`.
+:::caution[Release candidate]
+
+`v1.0.0-rc1` is a release candidate for testing. Do not run production Pillar keys on it without independent review and verified cold backups.
+
+:::
+
+- **The node syncs from genesis.** Chain data is stored in a new format, so chain data, backups and bootstrap snapshots from v0.0.x nodes cannot be used.
+- **Leftover chain data is wiped only when you approve it.** If the server still holds chain data from an earlier node, confirm the prompt or pass `--resync`. `--yes` alone is refused. `wallet/` and `config.json` are kept.
+- **An installed node is never overwritten.** `deploy --release` stops and points to [`upgrade-node --release`](/guide/upgrading#release-upgrades), which creates a restore point first.
+- **Downloads are verified** against `SHA256CHECKSUMS.txt` and GitHub's own SHA-256 digest before anything is installed. If a release also has `SHA256CHECKSUMS.txt.asc`, the signature must match the [pinned key](/guide/upgrading#signed-node-releases). `v1.0.0-rc1` has no signature.
+
+To build the same node from source, use `sudo nomctl deploy --branch main`. nomctl recognizes it from the branch's `go.mod` and then uses Go 1.26.12, unless you set `NOMCTL_GO_VERSION`.
 
 ## What happens (source deploy)
 
 1. **Pre-flight checks**: at least 4 cores and 4 GiB RAM, `systemd-timesyncd` pointed at `time.cloudflare.com` (the config is patched and the service restarted if needed), and Internet connectivity. Service control and diagnostic commands skip these; `--skip-preflight` or `NOMCTL_SKIP_PREFLIGHT=true` disables them.
 2. **Dependencies**: `git`, `make` and `gcc` are installed with apt if missing.
-3. **Go toolchain**: `NOMCTL_GO_VERSION` (default 1.23.0) is downloaded into `/opt/nomctl/go`. An existing toolchain of the same version is reused; a different version is moved aside.
+3. **Go toolchain**: `NOMCTL_GO_VERSION` (default 1.23.0, or 1.26.12 for go-zenon branch `main`) is downloaded into `/opt/nomctl/go`. An existing toolchain of the same version is reused; a different version is moved aside.
 4. **Clone and build**: the repository (`NOMCTL_REPO_URL`, default `https://github.com/zenon-network/go-zenon.git`) is cloned at `NOMCTL_BRANCH_NAME` (default `master`) into `/opt/nomctl/go-zenon`, an existing checkout is renamed with a timestamp, and `go build ./cmd/znnd` runs with the managed toolchain.
 5. **Install**: after the build succeeds, the service is stopped and the binary is copied to `/usr/local/bin/znnd`. Clone or build failures leave the installed service running.
 6. **Service**: `/etc/systemd/system/go-zenon.service` is created or updated to match the current definition, then enabled and started. The configured `NOMCTL_ZNN_DIR` is passed to the node as `--data`.
@@ -59,7 +81,7 @@ WantedBy=multi-user.target
 
 ## Choosing a repository and branch
 
-From **Install & upgrade › Deploy a node from source**, the menu offers `zenon-network`, `hypercore-one`, `go-zenon-v1 (early beta)`, or a custom URL, then lists the remote branches with `master`/`main` first. From the command line pass `--repo` and `--branch`, or set `NOMCTL_REPO_URL` and `NOMCTL_BRANCH_NAME`.
+From **Install & upgrade › Deploy a node from source**, the menu offers `zenon-network`, `hypercore-one`, or a custom URL, then lists the remote branches with `master`/`main` first. In `zenon-network/go-zenon`, `master` is v0.0.x and `main` is the node published as releases. From the command line pass `--repo` and `--branch`, or set `NOMCTL_REPO_URL` and `NOMCTL_BRANCH_NAME`.
 
 Stopping sends SIGTERM to the service's own processes and SIGKILL after 30 seconds; nothing outside the unit's cgroup is touched, so several nodes can share a host. (The bash toolkit's unit ran `pkill -9 znnd`, which would have killed all of them.)
 
@@ -72,7 +94,7 @@ the backup archive. It preserves the current systemd unit. See [Upgrading](/guid
 
 ## Redeploying
 
-Running `deploy` again rebuilds from the branch head and restarts the service. The previous checkout is kept as `/opt/nomctl/go-zenon-<timestamp>`. If the unit file on disk differs from the current definition, for example a unit written by an older nomctl, it is rewritten. Deploy takes the node-data lock, so it cannot overlap a backup, restore or resync.
+Running `deploy` again rebuilds from the branch head and restarts the service. It refuses to replace a v0.0.x node with a `main` build, or the reverse, while chain data is present: use [`upgrade-node --repo URL --branch NAME --resync`](/guide/upgrading#source-upgrades) with the same repository and branch, so a restore point is created first. The error prints the full command. The previous checkout is kept as `/opt/nomctl/go-zenon-<timestamp>`. If the unit file on disk differs from the current definition, for example a unit written by an older nomctl, it is rewritten. Deploy takes the node-data lock, so it cannot overlap a backup, restore or resync.
 
 ## Node configuration
 

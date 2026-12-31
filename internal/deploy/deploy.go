@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/0x3639/nomctl/internal/backup"
 	"github.com/0x3639/nomctl/internal/config"
 	"github.com/0x3639/nomctl/internal/execx"
 	"github.com/0x3639/nomctl/internal/fsx"
@@ -28,32 +29,42 @@ import (
 // NOMCTL_BRANCH_NAME, which stay for test nodes.
 const (
 	OfficialRepoURL = validator.GoZenonRepoURL
-	OfficialBranch  = validator.GoZenonBranch
+	OfficialBranch  = validator.LegacyBranch
 )
 
 // RepoChoices lists the repositories offered by the interactive deploy menu.
 var RepoChoices = []struct{ Label, URL string }{
 	{"zenon-network", validator.GoZenonRepoURL},
 	{"hypercore-one", "https://github.com/hypercore-one/go-zenon.git"},
-	{"go-zenon-v1 (early beta)", validator.GoZenonV1RepoURL},
 }
 
-// GoVersionForRepo returns the Go toolchain version to use when building
-// repoURL from source. An explicit non-default NOMCTL_GO_VERSION always wins;
-// otherwise go-zenon-v1 automatically selects Go 1.26.0.
-func GoVersionForRepo(cfg config.Config, repoURL string) string {
-	if cfg.GoVersion == config.DefaultGoVersion && validator.KindForRepo(repoURL) == validator.KindGoZenonV1 {
-		return config.DefaultV1GoVersion
+// GoVersionForKind returns the Go toolchain version used to build kind from
+// source. An explicit non-default NOMCTL_GO_VERSION always wins; otherwise
+// a Pebble node selects the toolchain its go.mod requires.
+func GoVersionForKind(cfg config.Config, kind validator.Kind) string {
+	if cfg.GoVersion == config.DefaultGoVersion && kind.IsPebble() {
+		return config.DefaultPebbleGoVersion
 	}
 	return cfg.GoVersion
 }
 
-// DefaultBranchForRepo returns the default branch for repoURL when branch is empty.
-func DefaultBranchForRepo(cfg config.Config, repoURL string) string {
-	if validator.KindForRepo(repoURL) == validator.KindGoZenonV1 && cfg.BranchName == config.DefaultBranchName {
-		return validator.GoZenonV1Branch
+// checkChainData refuses to install target over chain data it cannot use. A
+// deploy takes no restore point, so it never wipes chain data itself.
+func checkChainData(cfg config.Config, repoURL, branch string, target validator.Kind) error {
+	_, _, installed, current := backup.BinaryIdentity(cfg.BinaryPath())
+	dataEngine, hasChainData := validator.DetectDataDir(cfg.ZnnDir)
+	if dataEngine != validator.EngineUnknown {
+		current = dataEngine
 	}
-	return cfg.BranchName
+	if !validator.InstallNeedsResync(installed, target, current, hasChainData) {
+		return nil
+	}
+	if fsx.Exists(cfg.BinaryPath()) {
+		return fmt.Errorf("existing chain data in %s cannot be used by %s; run 'sudo nomctl upgrade-node --repo %s --branch %s --resync' to create a protected restore point before switching and resyncing",
+			cfg.ZnnDir, target, repoURL, branch)
+	}
+	return fmt.Errorf("leftover chain data in %s cannot be used by %s; move the network, nom, consensus and cache directories aside first (keep wallet and config.json)",
+		cfg.ZnnDir, target)
 }
 
 // Run performs the full deploy: dependencies, Go, clone+build, service, start.
@@ -62,22 +73,25 @@ func Run(cfg config.Config, repoURL, branch string) error {
 		repoURL = cfg.RepoURL
 	}
 	if branch == "" {
-		branch = DefaultBranchForRepo(cfg, repoURL)
+		branch = cfg.BranchName
 	}
-	if targetKind := validator.KindForRepo(repoURL); targetKind != validator.KindUnknown {
-		if dataEngine, hasChainData := validator.DetectDataDir(cfg.ZnnDir); validator.UpgradeNeedsResync(dataEngine, targetKind.Engine(), hasChainData) {
-			return fmt.Errorf("existing chain data in %s (%s) is incompatible with %s (%s); use 'sudo nomctl upgrade-node' to create a protected restore point before switching and resyncing",
-				cfg.ZnnDir, dataEngine, targetKind, targetKind.Engine())
-		}
-	}
-	buildCfg := cfg
-	buildCfg.GoVersion = GoVersionForRepo(cfg, repoURL)
-	if err := os.MkdirAll(buildCfg.WorkDir, 0o755); err != nil {
+	if err := os.MkdirAll(cfg.WorkDir, 0o755); err != nil {
 		return fmt.Errorf("create work dir: %w", err)
 	}
 	if err := ui.Step("Installing system dependencies...", InstallDependencies); err != nil {
 		return fmt.Errorf("failed to install system dependencies: %w", err)
 	}
+	// Repository names do not identify the node, so read the selected branch
+	// before downloading a toolchain and building.
+	targetKind, err := SourceKind(context.Background(), repoURL, branch)
+	if err != nil {
+		return err
+	}
+	if err := checkChainData(cfg, repoURL, branch, targetKind); err != nil {
+		return err
+	}
+	buildCfg := cfg
+	buildCfg.GoVersion = GoVersionForKind(cfg, targetKind)
 	if err := ui.Step("Installing Go...", func() error { return InstallGo(buildCfg) }); err != nil {
 		return fmt.Errorf("failed to install Go: %w", err)
 	}
@@ -226,6 +240,13 @@ func CloneAndBuild(cfg config.Config, repoURL, branch string) error {
 	}
 	built, _, err := BuildSource(context.Background(), cfg, repoURL, branch, srcDir)
 	if err != nil {
+		return err
+	}
+	kind, _ := validator.DetectBinary(built)
+	if kind == validator.KindUnknown {
+		kind = goModKind(srcDir)
+	}
+	if err := checkChainData(cfg, repoURL, branch, kind); err != nil {
 		return err
 	}
 

@@ -150,6 +150,19 @@ def vector_inputs():
                 add("upgrade_resync", [i, j, k], f"M.upgrade_needs_resync(M.{b}{{}}, M.{d}{{}}, {has_data}{{}})", True)
     for nr, ra, rp in itertools.product([0, 1], [0, 1], [0, 1]):
         add("upgrade_allowed", [nr, ra, rp], f"M.upgrade_allowed({bool(nr)}{{}}, {bool(ra)}{{}}, {bool(rp)}{{}})", True)
+        add("rollback_allowed", [nr, ra, rp], f"M.rollback_allowed({bool(nr)}{{}}, {bool(ra)}{{}}, {bool(rp)}{{}})", True)
+        add("deploys_release", [nr, ra, rp], f"M.deploys_release({bool(nr)}{{}}, {bool(ra)}{{}}, {bool(rp)}{{}})", True)
+    nodes = ["Original", "Current", "Unofficial", "UnknownNode"]
+    for (i, installed), (j, target), (k, e), (n, has_data) in itertools.product(
+            enumerate(nodes), enumerate(nodes), enumerate(engines), enumerate([False, True])):
+        add("install_resync", [i, j, k, n],
+            f"M.install_needs_resync(M.{installed}{{}}, M.{target}{{}}, M.{e}{{}}, {has_data}{{}})", True)
+    for (i, installed), (j, saved) in itertools.product(enumerate(nodes), enumerate(nodes)):
+        add("saved_data", [i, j], f"M.saved_data_allowed(M.{installed}{{}}, M.{saved}{{}})", True)
+    for (i, node), pre, suffixed in itertools.product(enumerate(["Original", "Current", "UnknownNode"]), [0, 1], [0, 1]):
+        add("final_release", [i, pre, suffixed], f"M.final_release(M.{node}{{}}, {bool(pre)}{{}}, {bool(suffixed)}{{}})", True)
+    for frontier, count in itertools.product(range(13), range(14)):
+        add("rollback_target", [frontier, count], f"M.rollback_target({frontier}n, {count}n)")
     return cases
 
 
@@ -196,6 +209,9 @@ def model_mutations(work):
         ("redaction", "case Secret{value}: Redacted{}", "case Secret{value}: Secret{value}", "secrets_are_redacted"),
         ("alert-budget", "case Rule{} _ _: bounded", "case Rule{} _ _: True{}", "oversized_alert_is_rejected"),
         ("engine-switch", "case True{}: restore_point_ready && resync_approved", "case True{}: restore_point_ready", "engine_switch_requires_resync_approval"),
+        ("forced-resync", "case _ Current{}: True{}", "case _ Current{}: False{}", "current_install_forces_resync"),
+        ("candidate-default", "case Current{} False{} False{}: True{}", "case Current{} False{} _: True{}", "release_candidate_is_never_final"),
+        ("rollback-running", "supported && (stopped && planned)", "supported && (True{} && planned)", "rollback_requires_stopped"),
     ]
     source = (ROOT / "test/bend/model.bend").read_text()
     for name, old, new, law in faults:
@@ -243,6 +259,10 @@ def implementation_mutations(work, vector_env):
         ("wallet", "internal/resync/resync.go", 'var Dirs = []string{"network", "nom", "consensus", "cache", "log"}', 'var Dirs = []string{"network", "nom", "consensus", "cache", "log", "wallet"}', "TestBendDataScope"),
         ("orchestrator_sync", "internal/orchestrator/orchestrator.go", 'var SyncDirs = []string{"events", "queues"}', 'var SyncDirs = []string{"events", "queues", "tss"}', "TestBendOrchestratorSyncScope"),
         ("storage_guard", "internal/validator/validator.go", "return dataEngine == EnginePebble", "return true", "TestBendStoragePolicy"),
+        ("forced_resync", "internal/validator/validator.go", "if (installed == KindGoZenon) != (target == KindGoZenon) {", "if false {", "TestBendStoragePolicy"),
+        ("saved_data", "internal/validator/validator.go", "(installed == KindGoZenon) == (saved == KindGoZenon)", "true", "TestBendStoragePolicy"),
+        ("candidate_default", "internal/validator/validator.go", '&& !prerelease && !strings.Contains(tag, "-")', "&& !prerelease", "TestBendDefaultRelease"),
+        ("rollback_genesis", "internal/rollback/rollback.go", "momentums >= frontier", "momentums > frontier", "TestBendRollback"),
     ]
     for name, source_path, old, new, test in faults:
         source = (ROOT / source_path).read_text()

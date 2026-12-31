@@ -13,14 +13,13 @@ Settings come from `NOMCTL_*` environment variables; command-line flags override
 | `NOMCTL_WORK_DIR` | `/opt/nomctl` | Where the Go toolchain and source checkout are kept |
 | `NOMCTL_INSTALL_DIR` | `/usr/local/bin` | Where the node binary is installed |
 | `NOMCTL_ZNN_DIR` | `/root/.znn` | Node data directory used by backup, restore and resync. Not passed to `znnd`, which uses its own default |
-| `NOMCTL_REPO_URL` | `https://github.com/zenon-network/go-zenon.git` | Git repository for `deploy` and `upgrade-node` |
-| `NOMCTL_BRANCH_NAME` | `master` | Git branch for `deploy` and `upgrade-node` |
+| `NOMCTL_REPO_URL` | `https://github.com/zenon-network/go-zenon.git` | Git repository for `deploy` and `upgrade-node`; another value makes `deploy` build from source |
+| `NOMCTL_BRANCH_NAME` | `master` | Git branch for `deploy` and `upgrade-node`; another value makes `deploy` build from source |
 | `NOMCTL_BINARY_NAME` | `znnd` | Node binary name (also the `cmd/` package built) |
 | `NOMCTL_SERVICE_NAME` | `go-zenon` | systemd service name |
-| `NOMCTL_GO_VERSION` | `1.23.0` | Go toolchain version used to build the node |
+| `NOMCTL_GO_VERSION` | `1.23.0` | Go toolchain version used to build the node; go-zenon branch `main` uses `1.26.12` unless this is set |
 | `NOMCTL_PILLAR_NAME` | unset | Pillar shown by `status`/`top` when alerts are not set up (the alerts config takes precedence) |
 | `NOMCTL_REPO` | `0x3639/nomctl` | GitHub repository `nomctl upgrade` downloads releases from |
-| `NOMCTL_V1_RELEASE_REPO` | `0x3639/go-zenon-v1` | GitHub repository `go-zenon-v1` beta releases are downloaded from |
 | `NOMCTL_GITHUB_TOKEN` | unset | Optional GitHub token with Contents read access to `zenon-network/go-zenon-releases`; required while private, redacted from logs |
 | `NOMCTL_UPDATE_CHECK` | `true` | Check GitHub for newer nomctl and go-zenon in `status`/`top`, heartbeats, and `update_available` (cached 1 h; add a systemd drop-in and reload/restart `nomctl-alerts.service` to disable it on the daemon) |
 | `NOMCTL_BOOTSTRAP_URL` | the snapshot published for this release | Snapshot `.zip` for [`nomctl bootstrap`](/guide/bootstrap); a `.hash` sidecar must sit next to it |
@@ -58,7 +57,7 @@ Settings come from `NOMCTL_*` environment variables; command-line flags override
 | `/etc/systemd/system/nomctl-alerts-probe.service`, `.timer` | `alerts setup` / `upgrade` (offline root probe, every 30 s) |
 | `/etc/nomctl/alerts.json` (`root:nomctl`, `0640`) | `alerts setup`, `alerts set`, `enable`, `disable` |
 | `/run/nomctl/alerts-state.json` | the alerts daemon, read by `alerts status` |
-| `/run/nomctl.lock` | service controls, backup, restore, resync, deploy, upgrade-node while running |
+| `/run/nomctl.lock` | service controls, backup, restore, rollback, resync, deploy, upgrade-node while running |
 | `/usr/local/bin/znnd.previous` | `upgrade-node`, previous node binary (path follows install directory and binary name settings) |
 | `/backup/snapshot-*` | Uncompressed chain-data snapshot retained when backup finalization fails |
 | `/run/nomctl-system/update-check.json` | the cached update check for root commands |

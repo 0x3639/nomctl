@@ -78,6 +78,9 @@ func PointWithHealth(cfg config.Config, id string, opts RestorePointOptions) err
 		if err := checkDataOnlyCompatibility(cfg, dataEngine); err != nil {
 			return err
 		}
+		if err := checkSavedNode(cfg, p); err != nil {
+			return err
+		}
 	}
 	if !opts.DataOnly {
 		if err := backup.VerifyRestorePointBinary(p); err != nil {

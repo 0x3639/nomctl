@@ -9,7 +9,6 @@ import (
 	"github.com/0x3639/nomctl/internal/nodeupgrade"
 	"github.com/0x3639/nomctl/internal/tui"
 	"github.com/0x3639/nomctl/internal/ui"
-	"github.com/0x3639/nomctl/internal/validator"
 	"github.com/spf13/cobra"
 )
 
@@ -18,7 +17,7 @@ var (
 	flagNodeUpgradeVersion string
 	flagNodeUpgradeYes     bool
 	flagNodeUpgradeSigned  bool
-	flagNodeUpgradeV1Beta  bool
+	flagNodeUpgradeRelease bool
 	flagNodeUpgradeResync  bool
 	flagNodeUpgradeRepo    string
 	flagNodeUpgradeBranch  string
@@ -26,29 +25,30 @@ var (
 
 var upgradeNodeCmd = &cobra.Command{
 	Use:   "upgrade-node",
-	Short: "Upgrade a node from source, --signed release, or --v1-beta release",
+	Short: "Upgrade a node from source, a --release, or a --signed v0.0.x release",
 	Long: `By default, build the configured repository and branch while the node runs,
 then create a protected restore point, install, start, and finish its archive. --repo and
 --branch override NOMCTL_REPO_URL and NOMCTL_BRANCH_NAME. Requires an existing
 node installation and preserves its service unit.
 
-Use --signed to select a published release from zenon-network/go-zenon-releases
-(newest first). Its GPG signature and SHA-256 are verified before stopping the
-node. The same restore-point, installation, restart and archive sequence follows.
+Use --release to install a published release from zenon-network/go-zenon,
+including release candidates (newest first). Releases are verified via
+SHA256CHECKSUMS.txt and GitHub asset SHA-256 digests, and pinned GPG
+verification is enforced automatically whenever SHA256CHECKSUMS.txt.asc is
+published. Chain data from v0.0.x nodes cannot be used: switching captures a
+full protected restore point, then wipes chain data (keeping wallet and
+config.json) and resyncs from genesis. Later upgrades between these releases,
+including from a release candidate to the final version, keep chain data.
 
-Use --v1-beta to upgrade or switch to a go-zenon-v1 (Early Beta) release from
-0x3639/go-zenon-v1 (overridable via NOMCTL_V1_RELEASE_REPO). Releases are
-verified via SHA256CHECKSUMS.txt and GitHub asset SHA-256 digests, and pinned
-GPG verification is enforced automatically whenever SHA256CHECKSUMS.txt.asc is
-published. Switching from go-zenon (goleveldb) to go-zenon-v1 (Pebble v2)
-captures a full protected restore point, then wipes chain data (keeping wallet
-and config.json) to perform a complete resync from genesis. Upgrading an
-already-installed go-zenon-v1 node preserves Pebble chain data without resyncing.
+Use --signed to stay on v0.0.x with a signed release from
+zenon-network/go-zenon-releases (newest first). Its GPG signature and SHA-256
+are verified before stopping the node. The same restore-point, installation,
+restart and archive sequence follows.
 
---version requires --signed or --v1-beta and selects an exact published release tag.
---repo and --branch cannot be combined with --signed or --v1-beta.
---resync approves wiping incompatible chain data during non-interactive (--yes)
-cross-engine switches; it is not required for same-engine upgrades.
+--version requires --release or --signed and selects an exact published release
+tag. --repo and --branch cannot be combined with --release or --signed.
+--resync approves wiping chain data during non-interactive (--yes) upgrades that
+need a resync; it is not required, and nothing is wiped, for other upgrades.
 
 Before any upgrade, a restore point is required. nomctl creates it automatically
 to back up the current chain data and installed znnd so you can recover if needed.
@@ -61,8 +61,8 @@ delete it individually, or 1-30 days to make it eligible for manual pruning afte
 that time. Both actions are in Manage restore points; nothing is auto-deleted.
 
 --yes skips prompts, using the configured source repository/branch by default or
-the newest published release with --signed or --v1-beta. --yes does not skip the
-required restore point or the --resync gate on storage-engine switches.`,
+the newest published release with --release or --signed. --yes does not skip the
+required restore point or the --resync approval.`,
 	Args:        cobra.NoArgs,
 	Annotations: rootOnly(),
 	RunE: func(cmd *cobra.Command, _ []string) error {
@@ -75,22 +75,19 @@ required restore point or the --resync gate on storage-engine switches.`,
 				return err
 			}
 		}
-		if flagNodeUpgradeV1Beta {
-			client, err := nodeupgrade.NewV1Client(cfg.V1ReleaseRepo, cfg.GitHubToken)
-			if err != nil {
-				return err
-			}
-			release, err := tui.ChooseNodeReleaseFor(cmd.Context(), client, flagNodeUpgradeVersion, "SELECT GO-ZENON-V1 (EARLY BETA) RELEASE:", interactive && !flagNodeUpgradeYes)
+		if flagNodeUpgradeRelease {
+			client := nodeupgrade.NewReleaseClient(cfg.GitHubToken)
+			release, err := tui.ChooseNodeRelease(cmd.Context(), client, flagNodeUpgradeVersion, interactive && !flagNodeUpgradeYes)
 			if errors.Is(err, tui.ErrCancelled) {
 				return errCancelled
 			}
 			if err != nil {
 				return err
 			}
-			plan := nodeupgrade.PlanUpgrade(cfg, validator.KindGoZenonV1)
+			plan := nodeupgrade.PlanUpgrade(cfg, client.KindFor(release))
 			allowResync := flagNodeUpgradeResync
 			if !flagNodeUpgradeYes {
-				ok, err := tui.ConfirmV1BetaUpgrade(cfg, client.Repository(), release, plan)
+				ok, err := tui.ConfirmReleaseUpgrade(cfg, client.Repository(), release, plan)
 				if errors.Is(err, tui.ErrCancelled) {
 					return errCancelled
 				}
@@ -104,12 +101,12 @@ required restore point or the --resync gate on storage-engine switches.`,
 					allowResync = true
 				}
 			}
-			return finishInteractiveChange(withLock("upgrade to go-zenon-v1", func() error {
+			return finishInteractiveChange(withLock("upgrade to release", func() error {
 				return nodeupgrade.RunWithOptions(cmd.Context(), cfg, client, release, nodeupgrade.Options{AllowResync: allowResync})
 			}), interactive && !flagNodeUpgradeYes)
 		}
 		if !flagNodeUpgradeSigned {
-			plan := nodeupgrade.PlanUpgrade(cfg, validator.KindForRepo(cfg.RepoURL))
+			plan := nodeupgrade.PlanSourceUpgrade(cmd.Context(), cfg, cfg.RepoURL, cfg.BranchName)
 			allowResync := flagNodeUpgradeResync
 			if !flagNodeUpgradeYes {
 				ok, err := tui.ConfirmSourceUpgradeWithPlan(cfg, plan)
@@ -130,7 +127,7 @@ required restore point or the --resync gate on storage-engine switches.`,
 				return nodeupgrade.FromSourceWithOptions(cmd.Context(), cfg, cfg.RepoURL, cfg.BranchName, nodeupgrade.Options{AllowResync: allowResync})
 			}), interactive && !flagNodeUpgradeYes)
 		}
-		client := nodeupgrade.NewClient(cfg.GitHubToken)
+		client := nodeupgrade.NewSignedClient(cfg.GitHubToken)
 		release, err := tui.ChooseNodeRelease(cmd.Context(), client, flagNodeUpgradeVersion, interactive && !flagNodeUpgradeYes)
 		if errors.Is(err, tui.ErrCancelled) {
 			return errCancelled
@@ -138,7 +135,7 @@ required restore point or the --resync gate on storage-engine switches.`,
 		if err != nil {
 			return err
 		}
-		plan := nodeupgrade.PlanUpgrade(cfg, validator.KindGoZenon)
+		plan := nodeupgrade.PlanUpgrade(cfg, client.KindFor(release))
 		allowResync := flagNodeUpgradeResync
 		if !flagNodeUpgradeYes {
 			ok, err := tui.ConfirmNodeUpgradeWithPlan(cfg, release, plan)
@@ -163,13 +160,13 @@ required restore point or the --resync gate on storage-engine switches.`,
 
 func init() {
 	upgradeNodeCmd.Flags().StringVar(&flagNodeUpgradeKeep, "restore-point-keep", "indefinite", "restore point retention: 1-30 days or indefinite; deletion is always manual in the UI")
-	upgradeNodeCmd.Flags().StringVar(&flagNodeUpgradeVersion, "version", "", "install this published release tag (requires --signed or --v1-beta)")
-	upgradeNodeCmd.Flags().BoolVarP(&flagNodeUpgradeYes, "yes", "y", false, "skip prompts; use configured source, or newest release with --signed or --v1-beta")
-	upgradeNodeCmd.Flags().BoolVar(&flagNodeUpgradeSigned, "signed", false, "upgrade from a signed go-zenon release instead of source")
-	upgradeNodeCmd.Flags().BoolVar(&flagNodeUpgradeV1Beta, "v1-beta", false, "upgrade or switch to a go-zenon-v1 (early beta) release")
-	upgradeNodeCmd.Flags().BoolVar(&flagNodeUpgradeResync, "resync", false, "approve wiping incompatible chain data (after creating the restore point) when switching storage engines")
-	upgradeNodeCmd.Flags().StringVar(&flagNodeUpgradeRepo, "repo", "", "source repository URL (incompatible with --signed and --v1-beta)")
-	upgradeNodeCmd.Flags().StringVar(&flagNodeUpgradeBranch, "branch", "", "source branch (incompatible with --signed and --v1-beta)")
+	upgradeNodeCmd.Flags().StringVar(&flagNodeUpgradeVersion, "version", "", "install this published release tag (requires --release or --signed)")
+	upgradeNodeCmd.Flags().BoolVarP(&flagNodeUpgradeYes, "yes", "y", false, "skip prompts; use configured source, or newest release with --release or --signed")
+	upgradeNodeCmd.Flags().BoolVar(&flagNodeUpgradeSigned, "signed", false, "upgrade from a signed v0.0.x release instead of source")
+	upgradeNodeCmd.Flags().BoolVar(&flagNodeUpgradeRelease, "release", false, "upgrade or switch to a prebuilt go-zenon release")
+	upgradeNodeCmd.Flags().BoolVar(&flagNodeUpgradeResync, "resync", false, "approve wiping chain data (after creating the restore point) when the upgrade needs a resync")
+	upgradeNodeCmd.Flags().StringVar(&flagNodeUpgradeRepo, "repo", "", "source repository URL (incompatible with --release and --signed)")
+	upgradeNodeCmd.Flags().StringVar(&flagNodeUpgradeBranch, "branch", "", "source branch (incompatible with --release and --signed)")
 	applyFlags[upgradeNodeCmd] = applyNodeUpgradeFlags
 	rootCmd.AddCommand(upgradeNodeCmd)
 }
@@ -182,15 +179,15 @@ func applyNodeUpgradeFlags(cmd *cobra.Command) error {
 		}
 		cfg.RestorePointKeepDays = days
 	}
-	if flagNodeUpgradeSigned && flagNodeUpgradeV1Beta {
-		return fmt.Errorf("--signed and --v1-beta cannot be combined")
+	if flagNodeUpgradeSigned && flagNodeUpgradeRelease {
+		return fmt.Errorf("--release and --signed cannot be combined")
 	}
-	releaseMode := flagNodeUpgradeSigned || flagNodeUpgradeV1Beta
+	releaseMode := flagNodeUpgradeSigned || flagNodeUpgradeRelease
 	if !releaseMode && cmd.Flags().Changed("version") {
-		return fmt.Errorf("--version requires --signed or --v1-beta")
+		return fmt.Errorf("--version requires --release or --signed")
 	}
 	if releaseMode && (cmd.Flags().Changed("repo") || cmd.Flags().Changed("branch")) {
-		return fmt.Errorf("--repo and --branch cannot be combined with --signed or --v1-beta")
+		return fmt.Errorf("--repo and --branch cannot be combined with --release or --signed")
 	}
 	if cmd.Flags().Changed("repo") {
 		if strings.TrimSpace(flagNodeUpgradeRepo) == "" {

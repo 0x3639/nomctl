@@ -19,14 +19,14 @@ func response(body string, code int) *http.Response {
 }
 
 func TestListPaginationPublicationOrderAndSelection(t *testing.T) {
-	client := NewClient("private-test-token")
+	client := NewSignedClient("private-test-token")
 	calls := 0
 	client.http.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		if req.Header.Get("Authorization") != "Bearer private-test-token" {
 			t.Fatal("private API request has no token")
 		}
-		if req.URL.Path != "/repos/"+Repository+"/releases" || req.URL.Query().Get("page") != fmt.Sprint(calls) {
+		if req.URL.Path != "/repos/"+SignedRepository+"/releases" || req.URL.Query().Get("page") != fmt.Sprint(calls) {
 			t.Fatal(req.URL)
 		}
 		batch := []Release{{Tag: "new", PublishedAt: time.Unix(500, 0), Prerelease: true}, {Tag: "draft", Draft: true, PublishedAt: time.Unix(600, 0)}}
@@ -57,7 +57,7 @@ func TestListPaginationPublicationOrderAndSelection(t *testing.T) {
 func TestPublicAccessAndActionableErrors(t *testing.T) {
 	for _, code := range []int{200, 401, 403, 404, 500} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
-			client := NewClient("")
+			client := NewSignedClient("")
 			client.http.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
 				if req.Header.Get("Authorization") != "" {
 					t.Fatal("anonymous request carries auth")
@@ -78,7 +78,7 @@ func TestPublicAccessAndActionableErrors(t *testing.T) {
 }
 
 func TestCredentialsNeverReachRedirectOrSigningKey(t *testing.T) {
-	client := NewClient("secret")
+	client := NewSignedClient("secret")
 	client.http.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host == "api.github.com" {
 			if req.Header.Get("Authorization") != "Bearer secret" {
@@ -93,7 +93,7 @@ func TestCredentialsNeverReachRedirectOrSigningKey(t *testing.T) {
 		}
 		return response("content", 200), nil
 	})
-	for _, url := range []string{"https://api.github.com/repos/" + Repository + "/releases/assets/1", keyURL} {
+	for _, url := range []string{"https://api.github.com/repos/" + SignedRepository + "/releases/assets/1", keyURL} {
 		res, err := client.get(context.Background(), url, "application/octet-stream")
 		if err != nil {
 			t.Fatal(err)
@@ -122,7 +122,7 @@ func TestMissingDuplicateAssetsAndPlatform(t *testing.T) {
 }
 
 func TestDownloadLimit(t *testing.T) {
-	client := NewClient("")
+	client := NewSignedClient("")
 	client.http.Transport = transportFunc(func(*http.Request) (*http.Response, error) { return response("too large", 200), nil })
 	if err := client.download(context.Background(), keyURL, t.TempDir()+"/key", 3); err == nil {
 		t.Fatal("oversized download accepted")

@@ -192,10 +192,12 @@ func splitAlphaNum(s string) []string {
 	return out
 }
 
-// LatestPublishedTag returns the tag of the most recently published non-draft
-// GitHub release (including prereleases) for repo.
-func LatestPublishedTag(ctx context.Context, repo, token string) (string, error) {
-	endpoint := fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=20", repo)
+// LatestReleaseTag returns the tag of the most recently published non-draft
+// go-zenon release, including prereleases. v0.0.x releases in the same
+// repository are ignored.
+func LatestReleaseTag(ctx context.Context, token string) (string, error) {
+	repo := validator.GoZenonReleaseRepo
+	endpoint := fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=100", repo)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return "", err
@@ -226,7 +228,7 @@ func LatestPublishedTag(ctx context.Context, repo, token string) (string, error)
 	var bestTag string
 	var bestTime time.Time
 	for _, r := range releases {
-		if r.Draft || r.Tag == "" {
+		if r.Draft || !validator.IsCurrentTag(r.Tag) {
 			continue
 		}
 		ts := r.PublishedAt
@@ -239,7 +241,7 @@ func LatestPublishedTag(ctx context.Context, repo, token string) (string, error)
 		}
 	}
 	if bestTag == "" {
-		return "", fmt.Errorf("no published releases found for %s", repo)
+		return "", fmt.Errorf("no published go-zenon releases found for %s", repo)
 	}
 	return bestTag, nil
 }
@@ -410,18 +412,17 @@ func SameCommit(short, full string) bool {
 
 // Check is the cached result of the last update check.
 type Check struct {
-	CheckedAt     time.Time      `json:"checked_at"`
-	Repo          string         `json:"repo,omitempty"`
-	NomctlLatest  string         `json:"nomctl_latest,omitempty"`
-	NodeRepo      string         `json:"node_repo,omitempty"`
-	NodeBranch    string         `json:"node_branch,omitempty"`
-	NodeRemote    string         `json:"node_remote,omitempty"`
-	NodeValidator validator.Kind `json:"node_validator,omitempty"`
-	V1ReleaseRepo string         `json:"v1_release_repo,omitempty"`
-	V1Latest      string         `json:"v1_latest,omitempty"`
-	V1LatestErr   string         `json:"v1_latest_err,omitempty"`
-	NomctlErr     string         `json:"nomctl_err,omitempty"`
-	NodeRemoteErr string         `json:"node_remote_err,omitempty"`
+	CheckedAt        time.Time      `json:"checked_at"`
+	Repo             string         `json:"repo,omitempty"`
+	NomctlLatest     string         `json:"nomctl_latest,omitempty"`
+	NodeRepo         string         `json:"node_repo,omitempty"`
+	NodeBranch       string         `json:"node_branch,omitempty"`
+	NodeRemote       string         `json:"node_remote,omitempty"`
+	NodeValidator    validator.Kind `json:"node_validator,omitempty"`
+	ReleaseLatest    string         `json:"release_latest,omitempty"`
+	ReleaseLatestErr string         `json:"release_latest_err,omitempty"`
+	NomctlErr        string         `json:"nomctl_err,omitempty"`
+	NodeRemoteErr    string         `json:"node_remote_err,omitempty"`
 }
 
 // Options for Checker.
@@ -430,7 +431,6 @@ type Options struct {
 	NodeRepo      string // go-zenon git URL
 	NodeBranch    string
 	NodeValidator validator.Kind // detected installed validator (optional)
-	V1ReleaseRepo string         // GitHub slug for go-zenon-v1 releases
 	GitHubToken   string
 	CachePath     string
 	TTL           time.Duration
@@ -454,7 +454,7 @@ func Run(ctx context.Context, opts Options) Check {
 	}
 	if c, ok := load(opts.CachePath); ok && opts.Now().Sub(c.CheckedAt) < opts.TTL &&
 		c.Repo == opts.Repo && c.NodeRepo == opts.NodeRepo && c.NodeBranch == opts.NodeBranch &&
-		c.NodeValidator == opts.NodeValidator && c.V1ReleaseRepo == opts.V1ReleaseRepo {
+		c.NodeValidator == opts.NodeValidator {
 		return c
 	}
 	c := Check{
@@ -463,31 +463,23 @@ func Run(ctx context.Context, opts Options) Check {
 		NodeRepo:      opts.NodeRepo,
 		NodeBranch:    opts.NodeBranch,
 		NodeValidator: opts.NodeValidator,
-		V1ReleaseRepo: opts.V1ReleaseRepo,
 	}
 	if tag, err := LatestTag(ctx, opts.Repo); err != nil {
 		c.NomctlErr = err.Error()
 	} else {
 		c.NomctlLatest = tag
 	}
-	switch opts.NodeValidator {
-	case validator.KindGoZenonV1:
-		v1Repo := opts.V1ReleaseRepo
-		if v1Repo == "" {
-			v1Repo = validator.GoZenonV1ReleaseRepo
-		}
-		if tag, err := LatestPublishedTag(ctx, v1Repo, opts.GitHubToken); err != nil {
-			c.V1LatestErr = err.Error()
+	if opts.NodeValidator.IsPebble() {
+		if tag, err := LatestReleaseTag(ctx, opts.GitHubToken); err != nil {
+			c.ReleaseLatestErr = err.Error()
 		} else {
-			c.V1Latest = tag
+			c.ReleaseLatest = tag
 		}
-	default:
-		if opts.NodeRepo != "" {
-			if head, err := RemoteHead(ctx, opts.NodeRepo, opts.NodeBranch); err != nil {
-				c.NodeRemoteErr = err.Error()
-			} else {
-				c.NodeRemote = head
-			}
+	} else if opts.NodeRepo != "" {
+		if head, err := RemoteHead(ctx, opts.NodeRepo, opts.NodeBranch); err != nil {
+			c.NodeRemoteErr = err.Error()
+		} else {
+			c.NodeRemote = head
 		}
 	}
 	save(opts.CachePath, c)
@@ -523,16 +515,16 @@ func Lines(c Check, runningVersion, nodeCommit string) []string {
 	return LinesForNode(c, runningVersion, "", nodeCommit)
 }
 
-// LinesForNode renders "Update" lines aware of both go-zenon (branch commit)
-// and go-zenon-v1 (published release tags).
+// LinesForNode renders "Update" lines aware of both go-zenon (published release
+// tags) and v0.0.x (branch commit).
 func LinesForNode(c Check, runningVersion, nodeVersion, nodeCommit string) []string {
 	var out []string
 	if c.NomctlLatest != "" && Newer(c.NomctlLatest, runningVersion) {
 		out = append(out, fmt.Sprintf("nomctl %s available (running %s): sudo nomctl upgrade", strings.TrimPrefix(c.NomctlLatest, "v"), runningVersion))
 	}
-	if c.NodeValidator == validator.KindGoZenonV1 {
-		if c.V1Latest != "" && nodeVersion != "" && NewerRelease(c.V1Latest, nodeVersion) {
-			out = append(out, fmt.Sprintf("go-zenon-v1 %s available (running %s): sudo nomctl upgrade-node --v1-beta", c.V1Latest, nodeVersion))
+	if c.NodeValidator.IsPebble() {
+		if line := NodeReleaseLine(c, nodeVersion); line != "" {
+			out = append(out, line)
 		}
 		return out
 	}
@@ -540,6 +532,19 @@ func LinesForNode(c Check, runningVersion, nodeVersion, nodeCommit string) []str
 		out = append(out, fmt.Sprintf("go-zenon %s has new commits (deployed %s, remote %s): sudo nomctl upgrade-node", c.NodeBranch, shortCommit(nodeCommit), shortCommit(c.NodeRemote)))
 	}
 	return out
+}
+
+// NodeReleaseLine describes the go-zenon release newer than the running
+// nodeVersion, or returns "" when there is none.
+func NodeReleaseLine(c Check, nodeVersion string) string {
+	if !c.NodeValidator.IsPebble() || c.ReleaseLatest == "" || nodeVersion == "" || !NewerRelease(c.ReleaseLatest, nodeVersion) {
+		return ""
+	}
+	line := fmt.Sprintf("go-zenon %s available (running %s): sudo nomctl upgrade-node --release", c.ReleaseLatest, nodeVersion)
+	if c.NodeValidator == validator.KindUnofficial {
+		line += " (resyncs from genesis)"
+	}
+	return line
 }
 
 func shortCommit(c string) string {

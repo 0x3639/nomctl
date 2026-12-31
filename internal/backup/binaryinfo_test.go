@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 func TestSavedBinaryInfo(t *testing.T) {
@@ -12,8 +14,8 @@ func TestSavedBinaryInfo(t *testing.T) {
 		name, output, version, commit string
 	}{
 		{"znnd", "Starting znnd.\nversion: v0.0.8\ngit-commit-hash: abc123\nznnd\nVersion:v0.0.8\nGo Version:go1.26\nCommit hash:abc123\n", "v0.0.8", "abc123"},
-		{"go-zenon-v1", "znnd version v0.1.0-rc1 (commit 17e2411f40d2644fdf11a7d2dc4cdd6b5a6e7fc5)\n", "v0.1.0-rc1", "17e2411f40d2644fdf11a7d2dc4cdd6b5a6e7fc5"},
-		{"go-zenon-v1 control char", "znnd version v0.1.0-rc1\x1b[31m (commit abc123)\n", "", "abc123"},
+		{"go-zenon", "znnd version v0.1.0-rc1 (commit 17e2411f40d2644fdf11a7d2dc4cdd6b5a6e7fc5)\n", "v0.1.0-rc1", "17e2411f40d2644fdf11a7d2dc4cdd6b5a6e7fc5"},
+		{"go-zenon control char", "znnd version v0.1.0-rc1\x1b[31m (commit abc123)\n", "", "abc123"},
 		{"missing", "Version:\nCommit hash:\n", "", ""},
 		{"unrelated", "Go Version:go1.26\nOperating System:linux\n", "", ""},
 		{"control characters", "Version:v1\x1b[31m\nCommit hash:bad\x01value\n", "", ""},
@@ -69,5 +71,10 @@ func TestRestorePointStoresSavedBinaryIdentity(t *testing.T) {
 	legacy := RestorePoint{BinarySHA256: hash}
 	if !strings.Contains(legacy.BinaryDescription(), "version: unavailable") || !strings.Contains(legacy.BinaryDescription(), hash) {
 		t.Fatal("legacy restore point identity is misleading")
+	}
+	// Prompts use readable names; the saved metadata keeps its identifiers.
+	current := RestorePoint{BinaryValidator: validator.KindGoZenon, StorageEngine: validator.EnginePebble}
+	if got := current.BinaryDescription(); !strings.Contains(got, "Validator: go-zenon (storage: pebble)") {
+		t.Fatalf("description = %q", got)
 	}
 }
