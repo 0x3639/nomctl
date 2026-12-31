@@ -157,6 +157,9 @@ func Run(cfg config.Config, opts Options) error {
 	if err == nil && !Allowed(true, stopped.Stopped(), plan.matches(opts)) {
 		err = fmt.Errorf("%s is %s", cfg.ServiceName, stopped)
 	}
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return errors.Join(fmt.Errorf("rollback was not started and chain data is unchanged: %w", err), restart())
 	}

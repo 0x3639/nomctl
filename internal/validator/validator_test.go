@@ -34,12 +34,14 @@ func TestKindForTagAndGoMod(t *testing.T) {
 		mod  string
 		want Kind
 	}{
-		"official v0.0.x": {"module github.com/zenon-network/go-zenon\n\ngo 1.20\n\nrequire (\n\tgithub.com/syndtr/goleveldb v1.0.1-0.20210819022825-2ae1ddf74ef7\n)\n", KindLegacy},
-		"official":        {"module github.com/zenon-network/go-zenon\n\ngo 1.26.0\n\ntoolchain go1.26.12\n\nrequire (\n\tgithub.com/cockroachdb/pebble/v2 v2.1.7\n)\n", KindGoZenon},
-		"unofficial":      {"module github.com/alice/my-validator\n\nrequire github.com/cockroachdb/pebble/v2 v2.1.7 // storage\n", KindUnofficial},
-		"commented out":   {"module example.com/x\n// github.com/cockroachdb/pebble/v2 v2.1.7\n", KindUnknown},
-		"both engines":    {"module example.com/x\nrequire (\n github.com/cockroachdb/pebble/v2 v2.1.7\n github.com/syndtr/goleveldb v1.0.0\n)\n", KindUnknown},
-		"empty":           {"", KindUnknown},
+		"official v0.0.x":                        {"module github.com/zenon-network/go-zenon\n\ngo 1.20\n\nrequire (\n\tgithub.com/syndtr/goleveldb v1.0.1-0.20210819022825-2ae1ddf74ef7\n)\n", KindLegacy},
+		"official":                               {"module github.com/zenon-network/go-zenon\n\ngo 1.26.0\n\ntoolchain go1.26.12\n\nrequire (\n\tgithub.com/cockroachdb/pebble/v2 v2.1.7\n)\n", KindGoZenon},
+		"unofficial":                             {"module github.com/alice/my-validator\n\nrequire github.com/cockroachdb/pebble/v2 v2.1.7 // storage\n", KindUnofficial},
+		"commented out":                          {"module example.com/x\n// github.com/cockroachdb/pebble/v2 v2.1.7\n", KindUnknown},
+		"both engines":                           {"module example.com/x\nrequire (\n github.com/cockroachdb/pebble/v2 v2.1.7\n github.com/syndtr/goleveldb v1.0.0\n)\n", KindUnknown},
+		"empty":                                  {"", KindUnknown},
+		"other engine only excluded or replaced": {"module github.com/zenon-network/go-zenon\nrequire github.com/cockroachdb/pebble/v2 v2.1.7\nexclude (\n github.com/syndtr/goleveldb v1.0.0\n)\nexclude github.com/syndtr/goleveldb v1.0.1\nreplace (\n github.com/syndtr/goleveldb => ../x\n)\nretract (\n v1.0.0\n)\n", KindGoZenon},
+		"several require blocks":                 {"module github.com/zenon-network/go-zenon\nrequire (\n example.com/a v1.0.0\n)\nrequire (\n github.com/syndtr/goleveldb v1.0.0 // indirect\n)\n", KindLegacy},
 	} {
 		if got := KindForGoMod([]byte(tc.mod)); got != tc.want {
 			t.Errorf("%s: KindForGoMod = %q, want %q", name, got, tc.want)
@@ -294,7 +296,7 @@ func TestInstallingOverOtherNodesStartsFromGenesis(t *testing.T) {
 				t.Errorf("%s -> go-zenon wants to wipe an empty data directory", installed)
 			}
 		}
-		for _, target := range []Kind{KindLegacy, KindUnofficial} {
+		for _, target := range []Kind{KindLegacy, KindUnofficial, KindUnknown} {
 			if !InstallNeedsResync(KindGoZenon, target, engine, true) {
 				t.Errorf("go-zenon with %s data -> %s kept chain data", engine, target)
 			}
@@ -311,10 +313,32 @@ func TestInstallingOverOtherNodesStartsFromGenesis(t *testing.T) {
 		{KindLegacy, KindLegacy, EnginePebble, true},
 		{KindUnofficial, KindUnofficial, EnginePebble, false},
 		{KindUnknown, KindLegacy, EngineUnknown, false},
-		{KindGoZenon, KindUnknown, EnginePebble, false},
+		{KindLegacy, KindUnknown, EngineLevelDB, false},
 	} {
 		if got := InstallNeedsResync(tc.installed, tc.target, tc.engine, true); got != tc.want {
 			t.Errorf("InstallNeedsResync(%s, %s, %s) = %v, want %v", tc.installed, tc.target, tc.engine, got, tc.want)
+		}
+	}
+}
+
+func TestSavedDataStaysWithItsNode(t *testing.T) {
+	for _, tc := range []struct {
+		installed, saved Kind
+		want             bool
+	}{
+		{KindGoZenon, KindGoZenon, true},
+		{KindGoZenon, KindLegacy, false},
+		{KindGoZenon, KindUnofficial, false},
+		{KindGoZenon, KindUnknown, false},
+		{KindGoZenon, "some-older-identifier", false},
+		{KindUnofficial, KindGoZenon, false},
+		{KindLegacy, KindGoZenon, false},
+		{KindLegacy, KindLegacy, true},
+		{KindLegacy, KindUnknown, true},
+		{KindUnknown, KindGoZenon, true},
+	} {
+		if got := SavedDataAllowed(tc.installed, tc.saved); got != tc.want {
+			t.Errorf("SavedDataAllowed(%s, %q) = %v, want %v", tc.installed, string(tc.saved), got, tc.want)
 		}
 	}
 }

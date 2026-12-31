@@ -199,6 +199,9 @@ func TestBendStoragePolicy(t *testing.T) {
 		a := v.Args
 		compare(t, v, bit(validator.InstallNeedsResync(kinds[a[0]], kinds[a[1]], engines[a[2]], a[3] == 1)))
 	}
+	for _, v := range vectors(t, "saved_data", 2, len(kinds)*len(kinds)) {
+		compare(t, v, bit(validator.SavedDataAllowed(kinds[v.Args[0]], kinds[v.Args[1]])))
+	}
 }
 
 func TestBendRollback(t *testing.T) {

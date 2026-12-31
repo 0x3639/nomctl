@@ -718,6 +718,12 @@ def Laws.leaving_current_forces_resync(e):
     case M.Pebble{}: {==}
     case M.UnknownEngine{}: {==}
 
+def Laws.current_rejects_other_saved_data():
+  {==}
+
+def Laws.other_nodes_reject_current_saved_data():
+  {==}
+
 def Laws.current_upgrade_keeps_chain_data():
   {==}
 

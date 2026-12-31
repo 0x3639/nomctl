@@ -101,7 +101,7 @@ Restore points live under `<backup dir>/restore-points/<id>/` with the chain arc
 Choose **Restore from restore point** and select a completed point. The UI shows its saved znnd version, commit hash and SHA-256 checksum, then asks whether to also revert znnd:
 
 - **Yes — restore chain data and saved znnd** (recommended): verifies both checksums and restores the matching pair before restarting.
-- **No — restore data only; keep installed znnd**: verifies and restores the chain archive without reading or replacing either node binary. The installed znnd must support the older data; incompatible versions may fail to start.
+- **No — restore data only; keep installed znnd**: verifies and restores the chain archive without running or replacing either node binary. The installed znnd must support the older data; incompatible versions may fail to start. Data saved from a different node, for example v0.0.x data on a node installed from a [release](/guide/upgrading#release-upgrades), is refused before the service stops.
 
 Review the selected behavior and confirm. Chain-data folders created after the point are moved aside too, so they are not mixed with an older state. Wallet and `config.json` remain unchanged.
 

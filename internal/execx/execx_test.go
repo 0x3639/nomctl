@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -147,7 +148,7 @@ func TestRunGracefulInterruptsOnceAndWaits(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "signals")
 	// The child keeps working after the interrupt, like a transaction would.
 	script := `trap 'echo int >> "$0"; stopping=1' INT
-echo ready >&2
+echo "$$" >&2
 i=0
 while [ -z "$stopping" ]; do sleep 0.05; done
 sleep 0.3
@@ -156,12 +157,21 @@ exit "$1"`
 	for _, code := range []string{"0", "1"} {
 		_ = os.Remove(log)
 		ctx, cancel := context.WithCancel(context.Background())
+		ownGroup := make(chan bool, 1)
 		go func() {
-			_, _ = started.Read(make([]byte, 16))
+			line := make([]byte, 16)
+			n, _ := started.Read(line)
+			// A shared group would deliver a terminal's Ctrl+C a second time.
+			pid, err := strconv.Atoi(strings.TrimSpace(string(line[:n])))
+			group, groupErr := syscall.Getpgid(pid)
+			ownGroup <- err == nil && groupErr == nil && group == pid
 			cancel()
 			cancel()
 		}()
 		out, err := New("sh", "-c", script, log, code).RunGraceful(ctx)
+		if !<-ownGroup {
+			t.Fatalf("exit %s: child shares the terminal's process group", code)
+		}
 		if out != "finished" {
 			t.Fatalf("exit %s: child was not allowed to finish: %q %v", code, out, err)
 		}

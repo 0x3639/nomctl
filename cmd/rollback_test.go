@@ -47,3 +47,10 @@ func TestRollbackOptions(t *testing.T) {
 		})
 	}
 }
+
+// The printed resume command has to work on an offline or small server.
+func TestRollbackSkipsPreflight(t *testing.T) {
+	if rollbackCmd.Annotations[annotationRoot] != "true" || rollbackCmd.Annotations[annotationNoPreflight] != "true" {
+		t.Fatalf("annotations = %v", rollbackCmd.Annotations)
+	}
+}

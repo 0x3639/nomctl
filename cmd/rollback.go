@@ -43,7 +43,7 @@ remove more momentums.`,
 	Example: `  sudo nomctl rollback 100
   sudo nomctl rollback --height 1500000 --dry-run`,
 	Args:        cobra.MaximumNArgs(1),
-	Annotations: rootOnly(),
+	Annotations: diagnostic(), // Recovery and its resume command must work offline.
 	RunE: func(cmd *cobra.Command, args []string) error {
 		opts, err := rollbackOptions(cmd, args)
 		if err != nil {

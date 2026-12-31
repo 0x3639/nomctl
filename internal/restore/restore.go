@@ -153,6 +153,21 @@ func checkDataOnlyCompatibility(cfg config.Config, archiveEngine validator.Engin
 		installedKind, installedEngine, archiveEngine, installedEngine)
 }
 
+// checkSavedNode refuses to open a restore point's chain data with a different
+// node than the one that wrote it. Reading build metadata never runs the saved
+// binary, and a missing one falls back to the recorded kind.
+func checkSavedNode(cfg config.Config, p backup.RestorePoint) error {
+	saved, _ := validator.DetectBinary(p.BinaryPath())
+	if saved == validator.KindUnknown {
+		saved = p.BinaryValidator
+	}
+	installed, _ := detectInstalledEngine(cfg)
+	if validator.SavedDataAllowed(installed, saved) {
+		return nil
+	}
+	return fmt.Errorf("the installed node (%s) cannot use chain data saved from another node (%s); restore the data and its saved znnd together instead of data only", installed, saved)
+}
+
 // Run restores archive into the node data directory: verify the hash,
 // inspect every entry, extract into a private staging directory while the
 // node still runs, then stop, move the current folders aside, rename the

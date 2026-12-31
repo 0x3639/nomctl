@@ -1,6 +1,6 @@
 # Bend contracts for nomctl
 
-The root `LAWS.bend` contains 97 laws, with proofs in `PROOF.bend` and an
+The root `LAWS.bend` contains 99 laws, with proofs in `PROOF.bend` and an
 executable specification in `test/bend/model.bend`. The coverage inventory maps
 41 areas across the entire maintained repository to laws and executable checks:
 all Go packages, the separate schedule-proof experiment, website, deployment,
@@ -64,7 +64,7 @@ are explicit toolchain trust boundaries, not a fully hermetic supply chain.
 4. Deliberately breaks ten copies of the model, including lock ownership,
    verification, migration exclusion, retention, the forced resync
    and rollback of a running node. Each must fail as a proof mismatch. Live
-   sources are untouched. Eight Go overlays break real decisions in the same
+   sources are untouched. Nine Go overlays break real decisions in the same
    way, such as retention, wallet preservation, the forced resync and the
    genesis limit of a rollback; the matching test must detect each one.
 5. Runs both Go modules with the race detector, including rsync migration

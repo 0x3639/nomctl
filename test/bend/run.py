@@ -156,6 +156,8 @@ def vector_inputs():
             enumerate(nodes), enumerate(nodes), enumerate(engines), enumerate([False, True])):
         add("install_resync", [i, j, k, n],
             f"M.install_needs_resync(M.{installed}{{}}, M.{target}{{}}, M.{e}{{}}, {has_data}{{}})", True)
+    for (i, installed), (j, saved) in itertools.product(enumerate(nodes), enumerate(nodes)):
+        add("saved_data", [i, j], f"M.saved_data_allowed(M.{installed}{{}}, M.{saved}{{}})", True)
     for frontier, count in itertools.product(range(13), range(14)):
         add("rollback_target", [frontier, count], f"M.rollback_target({frontier}n, {count}n)")
     return cases
@@ -254,6 +256,7 @@ def implementation_mutations(work, vector_env):
         ("orchestrator_sync", "internal/orchestrator/orchestrator.go", 'var SyncDirs = []string{"events", "queues"}', 'var SyncDirs = []string{"events", "queues", "tss"}', "TestBendOrchestratorSyncScope"),
         ("storage_guard", "internal/validator/validator.go", "return dataEngine == EnginePebble", "return true", "TestBendStoragePolicy"),
         ("forced_resync", "internal/validator/validator.go", "if (installed == KindGoZenon) != (target == KindGoZenon) {", "if false {", "TestBendStoragePolicy"),
+        ("saved_data", "internal/validator/validator.go", "(installed == KindGoZenon) == (saved == KindGoZenon)", "true", "TestBendStoragePolicy"),
         ("rollback_genesis", "internal/rollback/rollback.go", "momentums >= frontier", "momentums > frontier", "TestBendRollback"),
     ]
     for name, source_path, old, new, test in faults:

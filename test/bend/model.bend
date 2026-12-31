@@ -277,10 +277,12 @@ def node_engine(node: Node) -> Engine:
     case Unofficial{}: Pebble{}
     case UnknownNode{}: UnknownEngine{}
 
-# Chain data never moves between Current and another node, in either direction.
+# Chain data never moves between Current and another node, in either direction,
+# even when the replacement cannot be identified.
 # All other replacements follow the storage engine rule above.
 def replaced_chain_unusable(installed: Node, target: Node, current_engine: Engine) -> Bool:
   match installed target:
+    case Current{} UnknownNode{}: True{}
     case _ UnknownNode{}: False{}
     case Current{} Current{}: upgrade_needs_resync(current_engine, node_engine(Current{}), True{})
     case _ Current{}: True{}
@@ -290,6 +292,16 @@ def replaced_chain_unusable(installed: Node, target: Node, current_engine: Engin
 
 def install_needs_resync(installed: Node, target: Node, current_engine: Engine, has_data: Bool) -> Bool:
   has_data && replaced_chain_unusable(installed, target, current_engine)
+
+# Whether an installed node may open data saved by another without its binary.
+# An unidentified installed node establishes no conflict.
+def saved_data_allowed(installed: Node, saved: Node) -> Bool:
+  match installed saved:
+    case UnknownNode{} _: True{}
+    case Current{} Current{}: True{}
+    case Current{} _: False{}
+    case _ Current{}: False{}
+    case _ _: True{}
 
 # Height left after removing count momentums; 0n means the request is refused.
 # Height 1 is genesis and is never removed.

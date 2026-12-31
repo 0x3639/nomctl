@@ -30,7 +30,7 @@ func fixture(t *testing.T, state string) (cfg config.Config, events func() strin
 	t.Setenv("EVENTS", log)
 	t.Setenv("STATE", filepath.Join(root, "state"))
 	t.Setenv("HEIGHT", filepath.Join(root, "height"))
-	for _, v := range []string{"DRY_FAIL", "DRY_TARGET", "ROLL_EXIT", "ROLL_OUTPUT", "FAIL_STOP", "AFTER_STOP"} {
+	for _, v := range []string{"DRY_FAIL", "DRY_TARGET", "ROLL_EXIT", "ROLL_OUTPUT", "FAIL_STOP", "AFTER_STOP", "SIGNAL", "SIGNAL_AT"} {
 		t.Setenv(v, "")
 	}
 	write := func(path, text string) {
@@ -58,6 +58,7 @@ esac
 [ "$target" -ge 1 ] && [ "$target" -le "$from" ] || { echo 'error: invalid target' >&2; exit 1; }
 case "$*" in
   *--dry-run*)
+    if [ "$SIGNAL_AT" = plan ]; then kill -s "$SIGNAL" "$PPID"; sleep 5; exit 1; fi
     [ -z "$DRY_FAIL" ] || { echo 'error: missing inverse patch' >&2; exit 1; }
     if [ "$target" = "$from" ]; then echo "already at height $from (`+hash+`); nothing to roll back"; exit 0; fi
     echo 'dry-run: no databases were modified'
@@ -67,6 +68,14 @@ case "$*" in
     echo "  rollback:  $((from - target)) momentum(s)"
     exit 0 ;;
 esac
+if [ "$SIGNAL_AT" = rollback ]; then
+  # Like znnd: finish the current batch, then report where it stopped.
+  trap 'echo interrupted >> "$EVENTS"; stopping=1' INT
+  kill -s "$SIGNAL" "$PPID"
+  while [ -z "$stopping" ]; do sleep 0.02; done
+  sleep 0.1
+  echo 495 > "$HEIGHT"; echo 'error: rollback stopped at height 495' >&2; exit 1
+fi
 if [ -n "$ROLL_EXIT" ]; then printf 'rollback progress: 1/10\nerror: rollback stopped\n' >&2; exit "$ROLL_EXIT"; fi
 echo "$target" > "$HEIGHT"
 if [ -n "$ROLL_OUTPUT" ]; then echo "$ROLL_OUTPUT"; exit 0; fi
@@ -78,7 +87,11 @@ echo "  removed:   $((from - target)) momentum(s) in 1 batch(es)"
 	write(filepath.Join(root, "tools", "systemctl"), `#!/bin/sh
 case "$1" in
   status) exit 0 ;;
-  show) printf 'LoadState=loaded\nActiveState=%s\n' "$(cat "$STATE")" ;;
+  show)
+    if [ "$SIGNAL_AT" = before-rollback ] && grep -q dry-run "$EVENTS" 2>/dev/null && ! grep -q signalled "$EVENTS"; then
+      echo signalled >> "$EVENTS"; kill -s "$SIGNAL" "$PPID"; sleep 0.2
+    fi
+    printf 'LoadState=loaded\nActiveState=%s\n' "$(cat "$STATE")" ;;
   stop)
     echo stop >> "$EVENTS"
     [ -z "$FAIL_STOP" ] || exit 1
@@ -209,6 +222,39 @@ func TestIncompleteRollbackLeavesNodeStopped(t *testing.T) {
 			}
 			if strings.Contains(events(), "start\n") {
 				t.Errorf("node started after an incomplete rollback:\n%s", events())
+			}
+		})
+	}
+}
+
+// A real signal during any step must either change nothing and return the node to
+// service, or leave it stopped with the command to resume.
+func TestSignalsDuringEachStep(t *testing.T) {
+	for _, name := range []string{"INT", "TERM"} {
+		for _, step := range []string{"plan", "before-rollback"} {
+			t.Run(name+" "+step, func(t *testing.T) {
+				cfg, events := fixture(t, "active")
+				t.Setenv("SIGNAL", name)
+				t.Setenv("SIGNAL_AT", step)
+				err := Run(cfg, Options{Momentums: 10})
+				if err == nil || !strings.Contains(err.Error(), "chain data is unchanged") || height(t) != "500" {
+					t.Fatalf("height %s, err = %v", height(t), err)
+				}
+				if got := events(); strings.Contains(got, "znnd --height") || !strings.HasSuffix(got, "start\n") {
+					t.Errorf("events:\n%s", got)
+				}
+			})
+		}
+		t.Run(name+" rollback", func(t *testing.T) {
+			cfg, events := fixture(t, "active")
+			t.Setenv("SIGNAL", name)
+			t.Setenv("SIGNAL_AT", "rollback")
+			err := Run(cfg, Options{Momentums: 10})
+			if err == nil || !strings.Contains(err.Error(), "sudo nomctl rollback --height 490") || height(t) != "495" {
+				t.Fatalf("height %s, err = %v", height(t), err)
+			}
+			if got := events(); strings.Count(got, "interrupted\n") != 1 || strings.Contains(got, "start\n") {
+				t.Errorf("events:\n%s", got)
 			}
 		})
 	}

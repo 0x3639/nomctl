@@ -26,6 +26,7 @@ import (
 	"github.com/0x3639/nomctl/internal/tui"
 	"github.com/0x3639/nomctl/internal/ui"
 	"github.com/0x3639/nomctl/internal/update"
+	"github.com/0x3639/nomctl/internal/validator"
 )
 
 var (
@@ -244,9 +245,11 @@ func lookupPillar(ctx context.Context, name string) (*node.PillarInfo, error) {
 func updateChecker() alerts.UpdateInfo {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	c := update.Run(ctx, update.Options{Repo: cfg.ReleaseRepo, NodeRepo: cfg.RepoURL, NodeBranch: cfg.BranchName})
+	// The daemon is unprivileged: read build metadata without running znnd.
+	kind, _ := validator.DetectBinary(cfg.BinaryPath())
+	c := update.Run(ctx, update.Options{Repo: cfg.ReleaseRepo, NodeRepo: cfg.RepoURL, NodeBranch: cfg.BranchName, NodeValidator: kind, GitHubToken: cfg.GitHubToken})
 	info := alerts.UpdateInfo{NomctlLatest: c.NomctlLatest, NomctlRunning: version, NodeBranch: c.NodeBranch}
-	if c.NodeRemote != "" {
+	if c.NodeRemote != "" || c.ReleaseLatest != "" {
 		client := node.NewLocal(cfg.ZnnDir, cfg.RPCTimeout)
 		// The unprivileged daemon cannot read config.json. An unavailable probe
 		// must not make it query the default port or an old configured endpoint.
@@ -257,11 +260,18 @@ func updateChecker() alerts.UpdateInfo {
 			}
 			client = node.NewWithTimeout(p.RPCURL, cfg.RPCTimeout)
 		}
-		if commit, err := client.ProcessInfo(ctx); err == nil && commit.Commit != "" {
-			info.NodeBehind = !update.SameCommit(commit.Commit, c.NodeRemote)
+		if running, err := client.ProcessInfo(ctx); err == nil {
+			info.NodeBehind, info.NodeRelease = nodeUpdate(c, *running)
 		}
 	}
 	return info
+}
+
+// nodeUpdate compares the running node with the update check. Releases are
+// compared by version; only v0.0.x follows a branch.
+func nodeUpdate(c update.Check, running node.ProcessInfo) (behind bool, release string) {
+	behind = c.NodeRemote != "" && running.Commit != "" && !update.SameCommit(running.Commit, c.NodeRemote)
+	return behind, update.NodeReleaseLine(c, running.Version)
 }
 
 // backupChecker feeds backup_stale from daily cron or legacy timer settings.

@@ -407,3 +407,51 @@ func TestDeployReleaseFreshAndGuards(t *testing.T) {
 		}
 	})
 }
+
+func TestLeavingGoZenonForcesResync(t *testing.T) {
+	for _, target := range []validator.Kind{validator.KindLegacy, validator.KindUnofficial, validator.KindUnknown} {
+		cfg, binary, events := fixture(t)
+		installedAs(t, validator.KindGoZenon)
+		marker := filepath.Join(cfg.ZnnDir, "nom", "OPTIONS-000001")
+		put(t, marker, "pebble")
+		if err := installPreparedWithOptions(cfg, binary, "next", target, Options{}); !errors.Is(err, ErrResyncRequired) {
+			t.Fatalf("%s: expected ErrResyncRequired, got %v", target, err)
+		}
+		if _, err := os.Stat(events); !os.IsNotExist(err) {
+			t.Fatalf("%s: service was touched without resync approval", target)
+		}
+		if err := installPreparedWithOptions(cfg, binary, "next", target, Options{AllowResync: true}); err != nil {
+			t.Fatalf("%s: %v", target, err)
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("%s: go-zenon chain data was kept", target)
+		}
+	}
+}
+
+// The built or downloaded binary decides, whatever the release or source claimed.
+func TestCandidateBinaryOverridesTheExpectedKind(t *testing.T) {
+	cfg, binary, events := fixture(t)
+	installedAs(t, validator.KindLegacy)
+	put(t, filepath.Join(cfg.ZnnDir, "nom", "CURRENT"), "MANIFEST-000001")
+	old := detectCandidateBinary
+	t.Cleanup(func() { detectCandidateBinary = old })
+	detectCandidateBinary = func(string) (validator.Kind, validator.Engine) {
+		return validator.KindGoZenon, validator.EnginePebble
+	}
+	if err := installPreparedWithOptions(cfg, binary, "v0.0.10", validator.KindLegacy, Options{}); !errors.Is(err, ErrResyncRequired) {
+		t.Fatalf("expected ErrResyncRequired, got %v", err)
+	}
+	if _, err := os.Stat(events); !os.IsNotExist(err) {
+		t.Fatal("service was touched without resync approval")
+	}
+}
+
+func TestUninspectedSourceAnnouncesNoResync(t *testing.T) {
+	cfg, _, _ := fixture(t)
+	installedAs(t, validator.KindGoZenon)
+	put(t, filepath.Join(cfg.ZnnDir, "nom", "OPTIONS-000001"), "pebble")
+	if plan := PlanSourceUpgrade(context.Background(), cfg, filepath.Join(t.TempDir(), "missing.git"), "main"); plan.NeedsResync {
+		t.Fatal("an unreachable repository must not be reported as needing a resync")
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/0x3639/nomctl/internal/backup"
 	"github.com/0x3639/nomctl/internal/config"
 	"github.com/0x3639/nomctl/internal/execx"
 	"github.com/0x3639/nomctl/internal/fsx"
@@ -50,7 +51,7 @@ func GoVersionForKind(cfg config.Config, kind validator.Kind) string {
 // checkChainData refuses to install target over chain data it cannot use. A
 // deploy takes no restore point, so it never wipes chain data itself.
 func checkChainData(cfg config.Config, repoURL, branch string, target validator.Kind) error {
-	installed, current := validator.DetectBinary(cfg.BinaryPath())
+	_, _, installed, current := backup.BinaryIdentity(cfg.BinaryPath())
 	dataEngine, hasChainData := validator.DetectDataDir(cfg.ZnnDir)
 	if dataEngine != validator.EngineUnknown {
 		current = dataEngine

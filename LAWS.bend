@@ -471,10 +471,18 @@ law current_install_forces_resync:
   for +e: M.Engine
   {(M.install_needs_resync(M.Original{}, M.Current{}, e, True{}) && (M.install_needs_resync(M.Unofficial{}, M.Current{}, e, True{}) && M.install_needs_resync(M.UnknownNode{}, M.Current{}, e, True{}))) == True{} : Bool}
 
-# Leaving go-zenon for v0.0.x or an unofficial build never carries its chain data along.
+# Leaving go-zenon for v0.0.x, an unofficial build or an unidentified node never carries its chain data along.
 law leaving_current_forces_resync:
   for +e: M.Engine
-  {(M.install_needs_resync(M.Current{}, M.Original{}, e, True{}) && M.install_needs_resync(M.Current{}, M.Unofficial{}, e, True{})) == True{} : Bool}
+  {(M.install_needs_resync(M.Current{}, M.Original{}, e, True{}) && (M.install_needs_resync(M.Current{}, M.Unofficial{}, e, True{}) && M.install_needs_resync(M.Current{}, M.UnknownNode{}, e, True{}))) == True{} : Bool}
+
+# go-zenon never opens chain data saved from another node on its own, even with the same storage engine.
+law current_rejects_other_saved_data:
+  {(M.saved_data_allowed(M.Current{}, M.Original{}) || (M.saved_data_allowed(M.Current{}, M.Unofficial{}) || M.saved_data_allowed(M.Current{}, M.UnknownNode{}))) == False{} : Bool}
+
+# No other identified node opens go-zenon chain data on its own.
+law other_nodes_reject_current_saved_data:
+  {(M.saved_data_allowed(M.Original{}, M.Current{}) || M.saved_data_allowed(M.Unofficial{}, M.Current{})) == False{} : Bool}
 
 # Upgrades between go-zenon releases, release candidates included, keep Pebble chain data.
 law current_upgrade_keeps_chain_data:

@@ -275,10 +275,11 @@ Keep the backup and recovery copies until the node is healthy and synchronized.
 
 ## Knowing when to upgrade
 
-`nomctl status` and `top` check, at most every hour, whether a newer nomctl release exists and whether the configured go-zenon branch has commits beyond the running node's build. When either is true a line is added:
+`nomctl status` and `top` check, at most every hour, whether a newer nomctl release exists and whether your node has an update. A node from a [release](#release-upgrades) is compared with the newest go-zenon release, and a v0.0.x node with the newest commit of the configured branch. When there is an update, a line is added:
 
 ```text
 Update    nomctl 0.5.0 available (running 0.4.0): sudo nomctl upgrade
+Update    go-zenon v1.0.0 available (running v1.0.0-rc1): sudo nomctl upgrade-node --release
 Update    go-zenon master has new commits (deployed 1a2b3c4, remote 9f8e7d6): sudo nomctl upgrade-node
 ```
 

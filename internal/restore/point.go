@@ -27,7 +27,7 @@ type RestorePointOptions struct {
 }
 
 // RunRestorePointWithOptions restores a complete point using the selected
-// binary policy. Data-only restores never read, stage or replace a node binary.
+// binary policy. Data-only restores never run, stage or replace a node binary.
 func RunRestorePointWithOptions(cfg config.Config, id string, opts RestorePointOptions) error {
 	p, err := backup.ReadRestorePoint(cfg, id)
 	if err != nil {
@@ -37,7 +37,11 @@ func RunRestorePointWithOptions(cfg config.Config, id string, opts RestorePointO
 		return fmt.Errorf("restore point is incomplete")
 	}
 	var b *pointBinary
-	if !opts.DataOnly {
+	if opts.DataOnly {
+		if err := checkSavedNode(cfg, p); err != nil {
+			return err
+		}
+	} else {
 		if err := backup.VerifyRestorePointBinary(p); err != nil {
 			return err
 		}

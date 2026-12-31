@@ -711,6 +711,16 @@
           "file": "internal/nodeupgrade/source_test.go",
           "test": "TestSourceUpgradeFromLegacyRequiresResyncBeforeBuilding",
           "module": "main"
+        },
+        {
+          "file": "internal/nodeupgrade/release_test.go",
+          "test": "TestLeavingGoZenonForcesResync",
+          "module": "main"
+        },
+        {
+          "file": "internal/nodeupgrade/release_test.go",
+          "test": "TestCandidateBinaryOverridesTheExpectedKind",
+          "module": "main"
         }
       ],
       "go_packages": [
@@ -955,7 +965,7 @@
       "paths": [
         "internal/restore/**"
       ],
-      "contract": "Validate hostile archives and storage-engine compatibility before stopping services; restore a matching pair or preserve rollback material.",
+      "contract": "Validate hostile archives, storage-engine compatibility and the node that wrote saved data before stopping services; restore a matching pair or preserve rollback material.",
       "laws": [
         "archive_accepts_valid",
         "archive_requires_allowed",
@@ -966,8 +976,10 @@
         "change_requires_recoverable",
         "change_requires_stopped",
         "change_requires_validated",
+        "current_rejects_other_saved_data",
         "failed_commit_preserves_old",
         "leveldb_rejects_pebble_data_only",
+        "other_nodes_reject_current_saved_data",
         "pebble_rejects_non_pebble_data_only"
       ],
       "evidence": [
@@ -989,6 +1001,11 @@
         {
           "file": "internal/restore/point_test.go",
           "test": "TestDataOnlyRestoreRefusesStorageEngineMismatchBeforeStopping",
+          "module": "main"
+        },
+        {
+          "file": "internal/restore/point_test.go",
+          "test": "TestDataOnlyRestorePointRefusesAnotherNodesData",
           "module": "main"
         }
       ],
@@ -1070,6 +1087,11 @@
         {
           "file": "internal/rollback/rollback_test.go",
           "test": "TestOptionsAndTarget",
+          "module": "main"
+        },
+        {
+          "file": "internal/rollback/rollback_test.go",
+          "test": "TestSignalsDuringEachStep",
           "module": "main"
         }
       ],
@@ -1271,19 +1293,21 @@
       ],
       "contract": "Identify go-zenon, v0.0.x and unofficial nodes from their storage engine and official module; reject incompatible data-only restores, chain data shared between different nodes and unapproved resyncs.",
       "laws": [
+        "current_install_forces_resync",
+        "current_rejects_other_saved_data",
+        "current_upgrade_keeps_chain_data",
         "empty_data_needs_no_resync",
         "engine_switch_requires_resync_approval",
         "leaving_current_forces_resync",
         "leveldb_rejects_pebble_data_only",
         "matching_storage_accepted",
+        "other_nodes_reject_current_saved_data",
         "pebble_rejects_non_pebble_data_only",
         "pebble_switch_requires_resync",
         "same_engine_upgrade_needs_no_resync",
         "storage_mismatch_rejected",
         "unknown_storage_rejected",
-        "upgrade_requires_restore_point",
-        "current_install_forces_resync",
-        "current_upgrade_keeps_chain_data"
+        "upgrade_requires_restore_point"
       ],
       "evidence": [
         {
@@ -1309,6 +1333,11 @@
         {
           "file": "internal/validator/validator_test.go",
           "test": "TestInstallingOverOtherNodesStartsFromGenesis",
+          "module": "main"
+        },
+        {
+          "file": "internal/validator/validator_test.go",
+          "test": "TestSavedDataStaysWithItsNode",
           "module": "main"
         }
       ],
@@ -1425,6 +1454,11 @@
         {
           "file": "cmd/upgrade_node_test.go",
           "test": "TestHelpDoesNotMentionRetiredNames",
+          "module": "main"
+        },
+        {
+          "file": "cmd/alerts_test.go",
+          "test": "TestNodeUpdateFollowsTheInstalledNode",
           "module": "main"
         }
       ],
@@ -1747,6 +1781,8 @@
         "current_install_forces_resync",
         "leaving_current_forces_resync",
         "current_upgrade_keeps_chain_data",
+        "current_rejects_other_saved_data",
+        "other_nodes_reject_current_saved_data",
         "empty_data_needs_no_resync",
         "rollback_keeps_genesis",
         "rollback_of_nothing_is_refused",

@@ -25,7 +25,9 @@ const (
 	KindUnknown Kind = ""
 	// KindLegacy is the original goleveldb node (v0.0.x).
 	KindLegacy Kind = "go-zenon"
-	// KindGoZenon is the official Pebble v2 node, v1.0.0-rc1 and later.
+	// KindGoZenon is the official Pebble v2 node, v1.0.0-rc1 and later. Forks
+	// that keep the official module path cannot be told apart from it once
+	// built, so they count as go-zenon and share its chain data.
 	KindGoZenon Kind = "go-zenon-pebble"
 	// KindUnofficial is a Pebble v2 node built from any other Go module. Its
 	// chain data is never assumed to be usable by go-zenon.
@@ -121,18 +123,31 @@ func IsCurrentTag(tag string) bool { return KindForTag(tag) == KindGoZenon }
 // KindForGoMod classifies a source tree from its go.mod. go-zenon and v0.0.x
 // share a repository name and module path, so the storage dependency decides.
 func KindForGoMod(data []byte) Kind {
-	var module string
+	var module, block string
 	var deps []string
 	for _, line := range strings.Split(string(data), "\n") {
 		line, _, _ = strings.Cut(line, "//")
 		fields := strings.Fields(line)
-		if len(fields) > 0 && fields[0] == "require" {
-			fields = fields[1:]
+		if len(fields) == 0 {
+			continue
+		}
+		// Only require entries are dependencies: exclude, replace and retract
+		// blocks can name the other storage engine.
+		directive := block
+		switch {
+		case fields[0] == ")":
+			block = ""
+			continue
+		case block == "" && len(fields) == 2 && fields[1] == "(":
+			block = fields[0]
+			continue
+		case block == "":
+			directive, fields = fields[0], fields[1:]
 		}
 		switch {
-		case len(fields) == 2 && fields[0] == "module":
-			module = strings.Trim(fields[1], `"`)
-		case len(fields) == 2 && strings.HasPrefix(fields[1], "v"):
+		case directive == "module" && len(fields) == 1:
+			module = strings.Trim(fields[0], `"`)
+		case directive == "require" && len(fields) == 2:
 			deps = append(deps, strings.Trim(fields[0], `"`))
 		}
 	}
@@ -335,6 +350,15 @@ func DataOnlyAllowed(binaryEngine, dataEngine Engine) bool {
 	}
 }
 
+// SavedDataAllowed reports whether the installed node may open chain data saved
+// by another node without that node's binary. Sharing a storage engine is not
+// enough: go-zenon data is only for go-zenon. An unidentified installed node
+// establishes no conflict, as in DataOnlyAllowed. Mirrored in
+// test/bend/model.bend.
+func SavedDataAllowed(installed, saved Kind) bool {
+	return installed == KindUnknown || (installed == KindGoZenon) == (saved == KindGoZenon)
+}
+
 // UpgradeNeedsResync reports whether replacing the node binary with one using
 // targetEngine requires wiping existing chain data and resyncing from genesis.
 //
@@ -366,13 +390,14 @@ func UpgradeNeedsResync(currentEngine, targetEngine Engine, hasChainData bool) b
 // UpgradeNeedsResync: go-zenon never shares chain data with another node, even
 // one using the same storage engine. Installing go-zenon over anything else
 // (v0.0.x, an unofficial build, or leftover data with no identified node) and
-// leaving go-zenon both start from genesis. Upgrades between go-zenon releases,
+// leaving go-zenon for anything else, including a node that cannot be
+// identified, both start from genesis. Upgrades between go-zenon releases,
 // including from a release candidate to the final version, keep chain data.
 //
-// An unknown target imposes no wipe here; the built or downloaded binary is
-// classified again before the service stops. Mirrored in test/bend/model.bend.
+// Replacing any other node with an unidentified one imposes no wipe. Mirrored in
+// test/bend/model.bend.
 func InstallNeedsResync(installed, target Kind, currentEngine Engine, hasChainData bool) bool {
-	if !hasChainData || target == KindUnknown {
+	if !hasChainData || (target == KindUnknown && installed != KindGoZenon) {
 		return false
 	}
 	if (installed == KindGoZenon) != (target == KindGoZenon) {

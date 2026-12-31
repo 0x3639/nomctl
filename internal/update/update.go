@@ -523,11 +523,7 @@ func LinesForNode(c Check, runningVersion, nodeVersion, nodeCommit string) []str
 		out = append(out, fmt.Sprintf("nomctl %s available (running %s): sudo nomctl upgrade", strings.TrimPrefix(c.NomctlLatest, "v"), runningVersion))
 	}
 	if c.NodeValidator.IsPebble() {
-		if c.ReleaseLatest != "" && nodeVersion != "" && NewerRelease(c.ReleaseLatest, nodeVersion) {
-			line := fmt.Sprintf("go-zenon %s available (running %s): sudo nomctl upgrade-node --release", c.ReleaseLatest, nodeVersion)
-			if c.NodeValidator == validator.KindUnofficial {
-				line += " (resyncs from genesis)"
-			}
+		if line := NodeReleaseLine(c, nodeVersion); line != "" {
 			out = append(out, line)
 		}
 		return out
@@ -536,6 +532,19 @@ func LinesForNode(c Check, runningVersion, nodeVersion, nodeCommit string) []str
 		out = append(out, fmt.Sprintf("go-zenon %s has new commits (deployed %s, remote %s): sudo nomctl upgrade-node", c.NodeBranch, shortCommit(nodeCommit), shortCommit(c.NodeRemote)))
 	}
 	return out
+}
+
+// NodeReleaseLine describes the go-zenon release newer than the running
+// nodeVersion, or returns "" when there is none.
+func NodeReleaseLine(c Check, nodeVersion string) string {
+	if !c.NodeValidator.IsPebble() || c.ReleaseLatest == "" || nodeVersion == "" || !NewerRelease(c.ReleaseLatest, nodeVersion) {
+		return ""
+	}
+	line := fmt.Sprintf("go-zenon %s available (running %s): sudo nomctl upgrade-node --release", c.ReleaseLatest, nodeVersion)
+	if c.NodeValidator == validator.KindUnofficial {
+		line += " (resyncs from genesis)"
+	}
+	return line
 }
 
 func shortCommit(c string) string {

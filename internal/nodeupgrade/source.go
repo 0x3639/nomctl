@@ -72,12 +72,14 @@ func FromSourceWithOptions(ctx context.Context, cfg config.Config, repoURL, bran
 }
 
 // PlanSourceUpgrade reports what building branch of repoURL would do to the
-// installed node. The kind stays unknown when the source cannot be inspected
-// yet; the upgrade checks it again before building and before downtime.
+// installed node. When the source cannot be inspected yet no resync is announced;
+// the upgrade checks it again before building and before downtime.
 func PlanSourceUpgrade(ctx context.Context, cfg config.Config, repoURL, branch string) UpgradePlan {
 	kind, err := deploy.SourceKind(ctx, repoURL, branch)
 	if err != nil {
 		slog.Debug("source inspection failed", "err", err)
 	}
-	return PlanUpgrade(cfg, kind)
+	plan := PlanUpgrade(cfg, kind)
+	plan.NeedsResync = plan.NeedsResync && err == nil
+	return plan
 }
