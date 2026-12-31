@@ -120,6 +120,22 @@ func KindForTag(tag string) Kind {
 // IsCurrentTag reports whether tag is a go-zenon release rather than v0.0.x.
 func IsCurrentTag(tag string) bool { return KindForTag(tag) == KindGoZenon }
 
+// FinalRelease reports whether a published go-zenon release is finished. Both
+// GitHub's prerelease flag and a suffix such as -rc1 rule it out, so forgetting
+// one of them never promotes a release candidate. Mirrored in
+// test/bend/model.bend.
+func FinalRelease(tag string, prerelease bool) bool {
+	return IsCurrentTag(tag) && !prerelease && !strings.Contains(tag, "-")
+}
+
+// DeploysRelease reports whether a deploy without --release installs the final
+// go-zenon release instead of building from source. A chosen source always wins,
+// and an installed node is never switched this way. Mirrored in
+// test/bend/model.bend.
+func DeploysRelease(sourceChosen, nodeInstalled, finalRelease bool) bool {
+	return finalRelease && !sourceChosen && !nodeInstalled
+}
+
 // KindForGoMod classifies a source tree from its go.mod. go-zenon and v0.0.x
 // share a repository name and module path, so the storage dependency decides.
 func KindForGoMod(data []byte) Kind {

@@ -13,8 +13,8 @@ Settings come from `NOMCTL_*` environment variables; command-line flags override
 | `NOMCTL_WORK_DIR` | `/opt/nomctl` | Where the Go toolchain and source checkout are kept |
 | `NOMCTL_INSTALL_DIR` | `/usr/local/bin` | Where the node binary is installed |
 | `NOMCTL_ZNN_DIR` | `/root/.znn` | Node data directory used by backup, restore and resync. Not passed to `znnd`, which uses its own default |
-| `NOMCTL_REPO_URL` | `https://github.com/zenon-network/go-zenon.git` | Git repository for `deploy` and `upgrade-node` |
-| `NOMCTL_BRANCH_NAME` | `master` | Git branch for `deploy` and `upgrade-node` |
+| `NOMCTL_REPO_URL` | `https://github.com/zenon-network/go-zenon.git` | Git repository for `deploy` and `upgrade-node`; another value makes `deploy` build from source |
+| `NOMCTL_BRANCH_NAME` | `master` | Git branch for `deploy` and `upgrade-node`; another value makes `deploy` build from source |
 | `NOMCTL_BINARY_NAME` | `znnd` | Node binary name (also the `cmd/` package built) |
 | `NOMCTL_SERVICE_NAME` | `go-zenon` | systemd service name |
 | `NOMCTL_GO_VERSION` | `1.23.0` | Go toolchain version used to build the node; go-zenon branch `main` uses `1.26.12` unless this is set |

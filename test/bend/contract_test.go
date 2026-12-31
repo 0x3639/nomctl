@@ -204,6 +204,21 @@ func TestBendStoragePolicy(t *testing.T) {
 	}
 }
 
+func TestBendDefaultRelease(t *testing.T) {
+	t.Parallel()
+	tags := []string{"v0.0.10", "v1.0.0", "nightly"}
+	for _, v := range vectors(t, "final_release", 3, len(tags)*4) {
+		tag := tags[v.Args[0]]
+		if v.Args[2] == 1 {
+			tag += "-rc1"
+		}
+		compare(t, v, bit(validator.FinalRelease(tag, v.Args[1] == 1)))
+	}
+	for _, v := range vectors(t, "deploys_release", 3, 8) {
+		compare(t, v, bit(validator.DeploysRelease(v.Args[0] == 1, v.Args[1] == 1, v.Args[2] == 1)))
+	}
+}
+
 func TestBendRollback(t *testing.T) {
 	t.Parallel()
 	for _, v := range vectors(t, "rollback_target", 2, 13*14) {

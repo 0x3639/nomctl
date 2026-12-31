@@ -8,7 +8,7 @@
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/0x3639/nomctl/main/install.sh | sudo bash
-sudo nomctl deploy     # installs Go, builds znnd, creates and starts the go-zenon service
+sudo nomctl deploy     # installs znnd, creates and starts the go-zenon service
 sudo nomctl status     # sync state, peers, pillar production, CPU, memory, disk
 sudo nomctl upgrade-node           # build, back up and upgrade from source
 sudo nomctl upgrade-node --release # choose a go-zenon release (resyncs when coming from v0.0.x)

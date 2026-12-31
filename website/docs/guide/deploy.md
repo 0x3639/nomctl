@@ -1,14 +1,28 @@
 ---
 title: Deploy
-description: "How nomctl deploy builds znnd from source or installs a prebuilt release, writes the go-zenon systemd unit, and how to choose a repository and branch."
+description: "How nomctl deploy installs a go-zenon release or builds znnd from source, writes the go-zenon systemd unit, and how to choose a repository and branch."
 ---
 
-`nomctl deploy` builds the node from source and sets up its systemd service. With `--release` it installs a prebuilt go-zenon release instead.
+`nomctl deploy` installs the node and sets up its systemd service. `--release` lets you choose a prebuilt go-zenon release, and `--repo` or `--branch` builds from source.
 
 ```bash
 sudo nomctl deploy [--repo URL] [--branch NAME]
 sudo nomctl deploy --release [--version TAG] [--yes] [--resync]
 ```
+
+## Which node is installed
+
+| `nomctl deploy` without options | Result |
+| --- | --- |
+| Server without a node, before the final go-zenon v1.0.0 | Builds v0.0.x from `master` |
+| Server without a node, once a final release is published | Installs the newest final release |
+| Server with a node | [Rebuilds from source](#redeploying); the node is never switched |
+
+nomctl checks for a final release each time, so the change needs no nomctl update. Release candidates never become the default. If the check fails, the deploy stops instead of silently installing v0.0.x.
+
+Any of these keeps a source build: `--repo`, `--branch`, or a `NOMCTL_REPO_URL` or `NOMCTL_BRANCH_NAME` that differs from the default. To build v0.0.x after the final release, use `sudo nomctl deploy --branch master`.
+
+On a terminal, nomctl asks before it installs the final release; `--yes` skips the question. If the server still holds chain data from an earlier node, a script must pass `--release --version TAG --resync --yes` to approve wiping it.
 
 ## Deploying a release
 

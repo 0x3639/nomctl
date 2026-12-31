@@ -175,6 +175,37 @@ func TestDeployAndPillarReleaseFlags(t *testing.T) {
 	reset(pillarDeployCmd.Flags())
 }
 
+func TestDeploySourceChosen(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		edit func(*config.Config)
+		want bool
+	}{
+		{"defaults", nil, nil, false},
+		{"branch flag naming the default", []string{"--branch", "master"}, nil, true},
+		{"repo flag", []string{"--repo", "https://example.invalid/fork.git"}, nil, true},
+		{"configured branch", nil, func(c *config.Config) { c.BranchName = "main" }, true},
+		{"configured repository", nil, func(c *config.Config) { c.RepoURL = "https://example.invalid/fork.git" }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			command := &cobra.Command{}
+			command.Flags().String("repo", "", "")
+			command.Flags().String("branch", "", "")
+			if err := command.Flags().Parse(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			c := config.Default()
+			if tc.edit != nil {
+				tc.edit(&c)
+			}
+			if got := deploySourceChosen(command, c); got != tc.want {
+				t.Fatalf("deploySourceChosen = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // Exact versions such as v1.0.0 are fine; the node itself is just go-zenon.
 var retiredName = regexp.MustCompile(`(?i)\bv1([^.0-9]|$)|\bbeta\b`)
 

@@ -342,3 +342,25 @@ func TestSavedDataStaysWithItsNode(t *testing.T) {
 		}
 	}
 }
+
+func TestFinalRelease(t *testing.T) {
+	for _, tc := range []struct {
+		tag        string
+		prerelease bool
+		want       bool
+	}{
+		{"v1.0.0", false, true},
+		{"v1.2.3", false, true},
+		{"v1.0.0", true, false},
+		{"v1.0.0-rc1", true, false},
+		{"v1.0.0-rc1", false, false},
+		{"v0.0.10-alphanet", false, false},
+		{"v0.0.11", false, false},
+		{"nightly", false, false},
+		{"", false, false},
+	} {
+		if got := FinalRelease(tc.tag, tc.prerelease); got != tc.want {
+			t.Errorf("FinalRelease(%q, %v) = %v, want %v", tc.tag, tc.prerelease, got, tc.want)
+		}
+	}
+}

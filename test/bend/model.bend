@@ -303,6 +303,20 @@ def saved_data_allowed(installed: Node, saved: Node) -> Bool:
     case _ Current{}: False{}
     case _ _: True{}
 
+# A published release is final only without the prerelease flag and without a
+# version suffix such as -rc1. v0.0.x releases never count.
+def final_release(node: Node, prerelease: Bool, suffixed: Bool) -> Bool:
+  match node prerelease suffixed:
+    case Current{} False{} False{}: True{}
+    case _ _ _: False{}
+
+# Whether a deploy without --release installs the final release instead of
+# building from source.
+def deploys_release(source_chosen: Bool, node_installed: Bool, final: Bool) -> Bool:
+  match source_chosen node_installed:
+    case False{} False{}: final
+    case _ _: False{}
+
 # Height left after removing count momentums; 0n means the request is refused.
 # Height 1 is genesis and is never removed.
 def subtract(n: Nat, count: Nat) -> Nat:

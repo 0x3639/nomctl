@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -422,22 +423,29 @@ func WalletRestore(cfg config.Config) error {
 }
 
 // PillarDeploy runs the one-step Pillar deployment and prints the result.
-// go-zenon master (v0.0.x) is the default; a prebuilt release requires an explicit
-// choice and confirmation.
+// The first option matches what "nomctl pillar deploy" installs: v0.0.x until a
+// final go-zenon release is published. A release always asks for confirmation.
 func PillarDeploy(cfg config.Config) error {
 	if err := setupPreflight(cfg); err != nil {
 		return err
 	}
-	choice, err := Select("SELECT VALIDATOR FOR PILLAR DEPLOYMENT:", []huh.Option[string]{
-		huh.NewOption("go-zenon v0.0.x (default) — official master built from source", string(validator.KindLegacy)),
+	ctx := context.Background()
+	client := nodeupgrade.NewReleaseClient(cfg.GitHubToken)
+	options := []huh.Option[string]{
+		huh.NewOption("go-zenon v0.0.x — official master built from source", string(validator.KindLegacy)),
 		huh.NewOption("go-zenon release — prebuilt and verified, syncs from genesis", string(validator.KindGoZenon)),
-	})
+	}
+	// Only the order depends on this lookup, so a failure keeps both choices.
+	if _, final, err := nodeupgrade.DefaultRelease(ctx, cfg, client, false); err != nil {
+		slog.Debug("final release lookup failed", "err", err)
+	} else if final {
+		slices.Reverse(options)
+	}
+	choice, err := Select("SELECT VALIDATOR FOR PILLAR DEPLOYMENT:", options)
 	if err != nil {
 		return err
 	}
 	if validator.Kind(choice) == validator.KindGoZenon {
-		ctx := context.Background()
-		client := nodeupgrade.NewReleaseClient(cfg.GitHubToken)
 		release, err := ChooseNodeRelease(ctx, client, "", true)
 		if err != nil {
 			return err

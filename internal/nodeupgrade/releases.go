@@ -5,6 +5,7 @@ package nodeupgrade
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,6 +17,9 @@ import (
 
 	"github.com/0x3639/nomctl/internal/validator"
 )
+
+// ErrNoReleases means the repository has no release the client accepts.
+var ErrNoReleases = errors.New("no published releases found")
 
 const (
 	SignedRepository   = validator.SignedReleaseRepo
@@ -175,7 +179,7 @@ func (c *Client) List(ctx context.Context) ([]Release, error) {
 		if len(batch) < 100 {
 			sort.SliceStable(releases, func(i, j int) bool { return releases[i].effectiveTime().After(releases[j].effectiveTime()) })
 			if len(releases) == 0 {
-				return nil, fmt.Errorf("no published %s releases found in %s", c.spec.Validator, c.spec.Repository)
+				return nil, fmt.Errorf("%w for %s in %s", ErrNoReleases, c.spec.Validator, c.spec.Repository)
 			}
 			return releases, nil
 		}

@@ -1,6 +1,6 @@
 # Bend contracts for nomctl
 
-The root `LAWS.bend` contains 99 laws, with proofs in `PROOF.bend` and an
+The root `LAWS.bend` contains 103 laws, with proofs in `PROOF.bend` and an
 executable specification in `test/bend/model.bend`. The coverage inventory maps
 41 areas across the entire maintained repository to laws and executable checks:
 all Go packages, the separate schedule-proof experiment, website, deployment,
@@ -61,12 +61,12 @@ are explicit toolchain trust boundaries, not a fully hermetic supply chain.
    Bend's separate Lean-based kernel. Neither unsafe nor unfinished proofs pass.
 3. Evaluates fresh expected results with Bend and compares them with actual Go
    implementations. No Python or Go reimplementation supplies the oracle.
-4. Deliberately breaks ten copies of the model, including lock ownership,
-   verification, migration exclusion, retention, the forced resync
-   and rollback of a running node. Each must fail as a proof mismatch. Live
-   sources are untouched. Nine Go overlays break real decisions in the same
-   way, such as retention, wallet preservation, the forced resync and the
-   genesis limit of a rollback; the matching test must detect each one.
+4. Deliberately breaks eleven copies of the model, including lock ownership,
+   verification, migration exclusion, retention, the forced resync,
+   release candidates as the default and rollback of a running node. Each must fail as a proof mismatch. Live
+   sources are untouched. Ten Go overlays break real decisions in the same
+   way, such as retention, wallet preservation, the forced resync, the
+   default release and the genesis limit of a rollback; the matching test must detect each one.
 5. Runs both Go modules with the race detector, including rsync migration
    rehearsals. Every specifically named evidence test must actually pass;
    a skip, missing result or an empty test run fails the gate.
@@ -138,7 +138,7 @@ below is a readable index; review the named laws and tests when changing an area
 | `migrate` | Never activate both nodes during handoff; keep durable source blocks across failure and restart; validate transfer scope. |
 | `node` | Use configured internal HTTP; preserve bounded RPC error details and partial snapshots; bound request durations. |
 | `nodeconfig` | Validate edits before atomic save; preserve unrelated configuration; resolve local RPC settings and use defaults only when absent. |
-| `nodeupgrade` | Verify release identity and checksums, build before downtime, confirm stop and keep matching recovery material; install go-zenon only from its official repository and require an approved resync when moving between it and any other node. |
+| `nodeupgrade` | Verify release identity and checksums, build before downtime, confirm stop and keep matching recovery material; install go-zenon only from its official repository and require an approved resync when moving between it and any other node; without `--release`, deploy the final release only on a fresh server where no source was chosen. |
 | `orchestrator` | Verify release checksums and archive boundaries before stopping; install, upgrade, configure and apply per-network sync templates atomically with redaction; back up and transfer only `events/` and `queues/` while preserving keys, TSS shares and config; refuse unsafe paths and unavailable services. |
 | `preflight` | Check resource and time synchronization prerequisites before deployment. |
 | `producer` | Validate configuration before creating keys; preserve key/address compatibility and explicit replacement intent. |

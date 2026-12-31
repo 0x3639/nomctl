@@ -283,6 +283,67 @@ func TestReleaseClientSkipsLegacyReleases(t *testing.T) {
 	}
 }
 
+func TestDefaultReleaseOnlyForFreshServers(t *testing.T) {
+	oldExists := serviceExistsFn
+	t.Cleanup(func() { serviceExistsFn = oldExists })
+	const (
+		legacy    = `{"tag_name":"v0.0.11-alphanet","published_at":"2027-03-01T00:00:00Z"}`
+		candidate = `{"tag_name":"v1.0.0-rc1","prerelease":true,"published_at":"2026-12-31T00:00:00Z"}`
+		final     = `{"tag_name":"v1.0.0","published_at":"2027-01-15T00:00:00Z"}`
+		next      = `{"tag_name":"v1.1.0-rc1","prerelease":true,"published_at":"2027-02-01T00:00:00Z"}`
+	)
+	for _, tc := range []struct {
+		name         string
+		releases     string
+		sourceChosen bool
+		binary       bool
+		service      bool
+		want         string
+		wantRequests int
+	}{
+		{"only a release candidate", "[" + legacy + "," + candidate + "]", false, false, false, "", 1},
+		{"candidate missing the prerelease flag", `[{"tag_name":"v1.0.0-rc2"}]`, false, false, false, "", 1},
+		{"final tag still marked as a prerelease", `[{"tag_name":"v1.0.0","prerelease":true}]`, false, false, false, "", 1},
+		{"draft of the final release", `[{"tag_name":"v1.0.0","draft":true}]`, false, false, false, "", 1},
+		{"no go-zenon release at all", "[" + legacy + "]", false, false, false, "", 1},
+		{"final release", "[" + legacy + "," + candidate + "," + final + "]", false, false, false, "v1.0.0", 1},
+		{"next candidate does not replace the final release", "[" + next + "," + final + "," + candidate + "]", false, false, false, "v1.0.0", 1},
+		{"chosen source", "[" + final + "]", true, false, false, "", 0},
+		{"installed binary", "[" + final + "]", false, true, false, "", 0},
+		{"installed service", "[" + final + "]", false, false, true, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.InstallDir = t.TempDir()
+			if tc.binary {
+				put(t, cfg.BinaryPath(), "installed")
+			}
+			serviceExistsFn = func(string) (bool, error) { return tc.service, nil }
+			requests := 0
+			client := NewReleaseClient("")
+			client.http.Transport = transportFunc(func(*http.Request) (*http.Response, error) {
+				requests++
+				return response(tc.releases, 200), nil
+			})
+			release, ok, err := DefaultRelease(context.Background(), cfg, client, tc.sourceChosen)
+			if err != nil || release.Tag != tc.want || ok != (tc.want != "") || requests != tc.wantRequests {
+				t.Fatalf("release = %q, ok = %v, err = %v, requests = %d", release.Tag, ok, err, requests)
+			}
+		})
+	}
+
+	t.Run("failed lookup never falls back to v0.0.x", func(t *testing.T) {
+		cfg := config.Default()
+		cfg.InstallDir = t.TempDir()
+		serviceExistsFn = func(string) (bool, error) { return false, nil }
+		client := NewReleaseClient("")
+		client.http.Transport = transportFunc(func(*http.Request) (*http.Response, error) { return response("", 403), nil })
+		if _, ok, err := DefaultRelease(context.Background(), cfg, client, false); err == nil || ok {
+			t.Fatalf("ok = %v, err = %v", ok, err)
+		}
+	})
+}
+
 func TestDeployReleaseFreshAndGuards(t *testing.T) {
 	oldGOOS, oldGOARCH := hostGOOS, hostGOARCH
 	oldCreate, oldStart, oldExists := createNodeService, startNodeService, serviceExistsFn

@@ -730,6 +730,34 @@ def Laws.current_upgrade_keeps_chain_data():
 def Laws.empty_data_needs_no_resync(installed, target, e):
   {==}
 
+def Laws.release_candidate_is_never_final(node, other):
+  match node other:
+    case M.Original{} False{}: {==}
+    case M.Original{} True{}: {==}
+    case M.Current{} False{}: {==}
+    case M.Current{} True{}: {==}
+    case M.Unofficial{} False{}: {==}
+    case M.Unofficial{} True{}: {==}
+    case M.UnknownNode{} False{}: {==}
+    case M.UnknownNode{} True{}: {==}
+
+def Laws.other_release_is_never_final(prerelease, suffixed):
+  match prerelease suffixed:
+    case False{} False{}: {==}
+    case False{} True{}: {==}
+    case True{} False{}: {==}
+    case True{} True{}: {==}
+
+def Laws.final_release_is_deployed_by_default():
+  {==}
+
+def Laws.default_release_respects_operator(other, final):
+  match other final:
+    case False{} False{}: {==}
+    case False{} True{}: {==}
+    case True{} False{}: {==}
+    case True{} True{}: {==}
+
 def Laws.rollback_removes_requested_count(count, kept):
   match count:
     case 0n:

@@ -495,6 +495,28 @@ law empty_data_needs_no_resync:
   for +e: M.Engine
   {M.install_needs_resync(installed, target, e, False{}) == False{} : Bool}
 
+# Either sign of a release candidate, the prerelease flag or a version suffix, keeps it from being final.
+law release_candidate_is_never_final:
+  for +node: M.Node
+  for +other: Bool
+  {(M.final_release(node, True{}, other) || M.final_release(node, other, True{})) == False{} : Bool}
+
+# A v0.0.x or unrecognized release is never taken for a final go-zenon release.
+law other_release_is_never_final:
+  for +prerelease: Bool
+  for +suffixed: Bool
+  {(M.final_release(M.Original{}, prerelease, suffixed) || M.final_release(M.UnknownNode{}, prerelease, suffixed)) == False{} : Bool}
+
+# On a fresh server without a chosen source, a deploy installs the final release.
+law final_release_is_deployed_by_default:
+  {M.deploys_release(False{}, False{}, M.final_release(M.Current{}, False{}, False{})) == True{} : Bool}
+
+# A chosen source or an installed node is never replaced by the default release.
+law default_release_respects_operator:
+  for +other: Bool
+  for +final: Bool
+  {(M.deploys_release(True{}, other, final) || M.deploys_release(other, True{}, final)) == False{} : Bool}
+
 # A rollback removes exactly the requested number of momentums.
 law rollback_removes_requested_count:
   for +count: Nat

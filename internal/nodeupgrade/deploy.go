@@ -54,7 +54,7 @@ func DeployRelease(ctx context.Context, cfg config.Config, client *Client, relea
 	}
 	needsResync := DeployNeedsResync(cfg, target)
 	if needsResync && !opts.AllowResync {
-		return leftoverDataError(cfg, target)
+		return leftoverDataError(cfg, target, release)
 	}
 
 	dir, err := os.MkdirTemp("", "nomctl-node-deploy-")
@@ -76,7 +76,7 @@ func DeployRelease(ctx context.Context, cfg config.Config, client *Client, relea
 		target = kind
 		needsResync = DeployNeedsResync(cfg, target)
 		if needsResync && !opts.AllowResync {
-			return leftoverDataError(cfg, target)
+			return leftoverDataError(cfg, target, release)
 		}
 	}
 
@@ -117,6 +117,43 @@ func DeployRelease(ctx context.Context, cfg config.Config, client *Client, relea
 	return nil
 }
 
+// DefaultRelease returns the final go-zenon release that a deploy without
+// --release installs on a fresh server. ok is false when it builds from source
+// instead: the operator chose a source, a node is already installed, or only
+// release candidates are published. A failed lookup is an error, because falling
+// back to source would silently install v0.0.x.
+func DefaultRelease(ctx context.Context, cfg config.Config, client *Client, sourceChosen bool) (release Release, ok bool, err error) {
+	if sourceChosen {
+		return Release{}, false, nil
+	}
+	installed, err := nodeInstalled(cfg)
+	if err != nil || installed {
+		return Release{}, false, err
+	}
+	releases, err := client.List(ctx)
+	if errors.Is(err, ErrNoReleases) {
+		return Release{}, false, nil
+	}
+	if err != nil {
+		return Release{}, false, fmt.Errorf("check for a final go-zenon release: %w", err)
+	}
+	for _, r := range releases {
+		if validator.DeploysRelease(sourceChosen, installed, validator.FinalRelease(r.Tag, r.Prerelease)) {
+			return r, true, nil
+		}
+	}
+	return Release{}, false, nil
+}
+
+func nodeInstalled(cfg config.Config) (bool, error) {
+	if _, err := os.Lstat(cfg.BinaryPath()); err == nil {
+		return true, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("inspect %s: %w", cfg.BinaryPath(), err)
+	}
+	return serviceExistsFn(cfg.ServiceName)
+}
+
 // DeployNeedsResync reports whether a fresh deployment of target must first wipe
 // chain data left in the node data directory. No node is installed at this
 // point, so nothing vouches for leftover data and go-zenon never reuses it.
@@ -125,9 +162,9 @@ func DeployNeedsResync(cfg config.Config, target validator.Kind) bool {
 	return validator.InstallNeedsResync(validator.KindUnknown, target, dataEngine, hasChainData)
 }
 
-func leftoverDataError(cfg config.Config, target validator.Kind) error {
-	return fmt.Errorf("%w: leftover chain data in %s cannot be used by %s; re-run with --resync to wipe it (keeping wallet and config.json), or back it up first",
-		ErrResyncRequired, cfg.ZnnDir, target)
+func leftoverDataError(cfg config.Config, target validator.Kind, release Release) error {
+	return fmt.Errorf("%w: leftover chain data in %s cannot be used by %s; re-run with --release --version %s --resync to wipe it (keeping wallet and config.json), or back it up first",
+		ErrResyncRequired, cfg.ZnnDir, target, release.Tag)
 }
 
 func checkFreshForDeploy(cfg config.Config, target validator.Kind) error {

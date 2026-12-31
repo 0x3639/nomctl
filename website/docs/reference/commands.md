@@ -17,7 +17,7 @@ Every menu action is a subcommand. All require root except `--help`, `--version`
 
 | Command | Notes |
 |---|---|
-| `nomctl deploy [--repo URL] [--branch NAME]` | [Deploy](/guide/deploy) from source |
+| `nomctl deploy [--repo URL] [--branch NAME] [--yes]` | [Deploy](/guide/deploy) the final go-zenon release once published, or from source |
 | `nomctl deploy --release [--version TAG] [--yes] [--resync]` | [Deploy](/guide/deploy#deploying-a-release) a verified, prebuilt release |
 | `nomctl upgrade-node [--repo URL] [--branch NAME] [--resync] [--restore-point-keep DAYS_OR_indefinite] [--yes]` | [Source upgrades](/guide/upgrading#source-upgrades) (default); builds before downtime, then creates a protected restore point and installs |
 | `nomctl upgrade-node --signed [--version TAG] [--resync] [--restore-point-keep DAYS_OR_indefinite] [--yes]` | [Signed v0.0.x releases](/guide/upgrading#signed-node-releases); `--version` requires `--release` or `--signed` |
@@ -74,7 +74,7 @@ Every menu action is a subcommand. All require root except `--help`, `--version`
 
 | Command | Notes |
 |---|---|
-| `nomctl pillar deploy [--release [--version TAG] [--resync]] [--yes] [--password P]` | [Deploy a Pillar](/guide/pillar): go-zenon master (or a prebuilt release with `--release`) + service + producer key, in one |
+| `nomctl pillar deploy [--release [--version TAG] [--resync]] [--yes] [--password P]` | [Deploy a Pillar](/guide/pillar): go-zenon master, or the final release once published (choose one with `--release`) + service + producer key, in one |
 | `nomctl pillar setup [--yes] [--password P]` (or `NOMCTL_PRODUCER_PASSWORD`) | [Pillar producer](/guide/pillar): create or configure the producer key, write `config.json`, restart the node |
 | `nomctl pillar status [--show-password]` | producer address, key file, which Pillar uses it |
 

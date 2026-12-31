@@ -57,7 +57,7 @@ hash sidecar verifies download integrity; it does not authenticate the publisher
 | Migrate to a new device | [Migration](/guide/migration): preview, transfer/resume, status, explicit handoff, or return to the original |
 | Deploy a node from source | [Deploy](/guide/deploy), with repository and branch pickers |
 | Deploy a node from release | [Release deploy](/guide/deploy#deploying-a-release) (`nomctl deploy --release`): download a verified release, set up the service and sync from genesis |
-| Deploy a Pillar | [Pillar deployment](/guide/pillar): go-zenon master by default, or a prebuilt release, plus producer-key setup |
+| Deploy a Pillar | [Pillar deployment](/guide/pillar): go-zenon master or a prebuilt release, plus producer-key setup |
 | Upgrade a node from source | [Source upgrade](/guide/upgrading#source-upgrades) (`nomctl upgrade-node`): pick a repository/branch, build before downtime, back up and install |
 | Upgrade a node from signed release | [Signed upgrade](/guide/upgrading#signed-node-releases) (`nomctl upgrade-node --signed`): choose a v0.0.x release, verify its signature/checksum, back up and install |
 | Upgrade a node from release | [Release upgrade](/guide/upgrading#release-upgrades) (`nomctl upgrade-node --release`): create the required restore point, wipe chain data from a v0.0.x node after confirmation, and install |
