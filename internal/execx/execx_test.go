@@ -3,6 +3,7 @@ package execx
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -143,8 +144,6 @@ func TestOutputLimitedKeepsPrivateBoundedCapture(t *testing.T) {
 func TestRunGracefulInterruptsOnceAndWaits(t *testing.T) {
 	old := defaults.Stderr
 	defer func() { defaults.Stderr = old }()
-	started, startedW := io.Pipe()
-	defaults.Stderr = startedW
 	log := filepath.Join(t.TempDir(), "signals")
 	// The child keeps working after the interrupt, like a transaction would.
 	script := `trap 'echo int >> "$0"; stopping=1' INT
@@ -156,6 +155,8 @@ echo finished
 exit "$1"`
 	for _, code := range []string{"0", "1"} {
 		_ = os.Remove(log)
+		started, startedW := io.Pipe()
+		defaults.Stderr = startedW
 		ctx, cancel := context.WithCancel(context.Background())
 		ownGroup := make(chan bool, 1)
 		go func() {
@@ -169,8 +170,9 @@ exit "$1"`
 			cancel()
 		}()
 		out, err := New("sh", "-c", script, log, code).RunGraceful(ctx)
+		_ = startedW.Close() // Unblocks the reader if the child wrote nothing.
 		if !<-ownGroup {
-			t.Fatalf("exit %s: child shares the terminal's process group", code)
+			t.Fatalf("exit %s: child did not start in its own process group: %v", code, err)
 		}
 		if out != "finished" {
 			t.Fatalf("exit %s: child was not allowed to finish: %q %v", code, out, err)
@@ -182,5 +184,19 @@ exit "$1"`
 			t.Fatalf("exit %s: signals = %q, want exactly one interrupt", code, got)
 		}
 		cancel()
+	}
+}
+
+func TestRunGracefulReportsCommandsThatNeverStarted(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := New("true").RunGraceful(cancelled); !errors.Is(err, ErrNotStarted) || !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled before launch: %v", err)
+	}
+	if _, err := New(filepath.Join(t.TempDir(), "missing")).RunGraceful(context.Background()); !errors.Is(err, ErrNotStarted) {
+		t.Errorf("missing command: %v", err)
+	}
+	if _, err := New("false").RunGraceful(context.Background()); err == nil || errors.Is(err, ErrNotStarted) {
+		t.Errorf("failed command: %v", err)
 	}
 }

@@ -157,9 +157,6 @@ func Run(cfg config.Config, opts Options) error {
 	if err == nil && !Allowed(true, stopped.Stopped(), plan.matches(opts)) {
 		err = fmt.Errorf("%s is %s", cfg.ServiceName, stopped)
 	}
-	if err == nil {
-		err = ctx.Err()
-	}
 	if err != nil {
 		return errors.Join(fmt.Errorf("rollback was not started and chain data is unchanged: %w", err), restart())
 	}
@@ -169,6 +166,10 @@ func Run(cfg config.Config, opts Options) error {
 	// more momentums after an interruption.
 	height := Options{Height: plan.Target, RebuildCache: opts.RebuildCache, Compact: opts.Compact}
 	out, err := znnd(ctx, cfg, height, false)
+	if errors.Is(err, execx.ErrNotStarted) {
+		// This includes a Ctrl+C that arrived just before the launch.
+		return errors.Join(fmt.Errorf("rollback was not started and chain data is unchanged: %w", err), restart())
+	}
 	if err == nil {
 		err = checkResult(out, plan.Target)
 	}

@@ -94,7 +94,7 @@ the backup archive. It preserves the current systemd unit. See [Upgrading](/guid
 
 ## Redeploying
 
-Running `deploy` again rebuilds from the branch head and restarts the service. It refuses to replace a v0.0.x node with a `main` build, or the reverse, while chain data is present: use [`upgrade-node --resync`](/guide/upgrading#release-upgrades) so a restore point is created first. The previous checkout is kept as `/opt/nomctl/go-zenon-<timestamp>`. If the unit file on disk differs from the current definition, for example a unit written by an older nomctl, it is rewritten. Deploy takes the node-data lock, so it cannot overlap a backup, restore or resync.
+Running `deploy` again rebuilds from the branch head and restarts the service. It refuses to replace a v0.0.x node with a `main` build, or the reverse, while chain data is present: use [`upgrade-node --repo URL --branch NAME --resync`](/guide/upgrading#source-upgrades) with the same repository and branch, so a restore point is created first. The error prints the full command. The previous checkout is kept as `/opt/nomctl/go-zenon-<timestamp>`. If the unit file on disk differs from the current definition, for example a unit written by an older nomctl, it is rewritten. Deploy takes the node-data lock, so it cannot overlap a backup, restore or resync.
 
 ## Node configuration
 

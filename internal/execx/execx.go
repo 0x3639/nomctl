@@ -265,13 +265,17 @@ func (c *Cmd) InteractiveUntilInterrupt() error {
 	return nil
 }
 
+// ErrNotStarted means a command never ran, so it cannot have changed anything.
+var ErrNotStarted = errors.New("command was not started")
+
 // RunGraceful runs a command that must be allowed to finish its current
 // transaction. Cancelling ctx sends one SIGINT and then waits for the command to
 // exit; it is never killed. The command gets its own process group so a Ctrl+C
 // in the terminal reaches it once, through ctx, and not a second time directly:
 // znnd treats a second signal as a request to quit immediately.
 //
-// Standard output is returned and standard error is streamed to the terminal.
+// Standard output is returned and standard error is streamed to the terminal. The
+// error wraps ErrNotStarted when the command never ran.
 func (c *Cmd) RunGraceful(ctx context.Context) (string, error) {
 	c.ctx = ctx
 	cmd := c.build()
@@ -282,6 +286,9 @@ func (c *Cmd) RunGraceful(ctx context.Context) (string, error) {
 	cmd.Stdout = &out
 	cmd.Stderr = io.MultiWriter(c.r.Stderr, tail)
 	err := cmd.Run()
+	if err != nil && cmd.ProcessState == nil {
+		err = fmt.Errorf("%w: %w", ErrNotStarted, err)
+	}
 	// A command that completed despite the cancellation succeeded.
 	if err != nil && (cmd.ProcessState == nil || !cmd.ProcessState.Success()) {
 		return strings.TrimSpace(out.String()), &Error{Cmd: c.String(), Err: err, Output: tail.String()}

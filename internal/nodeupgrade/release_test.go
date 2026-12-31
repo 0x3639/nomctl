@@ -490,6 +490,41 @@ func TestLeavingGoZenonForcesResync(t *testing.T) {
 	}
 }
 
+// A node that writes its first chain data while the upgrade prepares must not
+// hand that data to go-zenon.
+func TestChainDataWrittenBeforeTheStopStillForcesResync(t *testing.T) {
+	for _, approved := range []bool{false, true} {
+		cfg, binary, events := fixture(t)
+		installedAs(t, validator.KindLegacy)
+		if err := os.RemoveAll(filepath.Join(cfg.ZnnDir, "nom")); err != nil {
+			t.Fatal(err)
+		}
+		marker := filepath.Join(cfg.ZnnDir, "nom", "CURRENT")
+		observeHealth = func(context.Context, config.Config) doctor.NodeObservation {
+			put(t, marker, "MANIFEST-000001")
+			return doctor.NodeObservation{}
+		}
+		err := installPreparedWithOptions(cfg, binary, "v1.0.0", validator.KindGoZenon, Options{AllowResync: approved})
+		_, markerErr := os.Stat(marker)
+		installed, readErr := os.ReadFile(cfg.BinaryPath())
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if approved {
+			if err != nil || !os.IsNotExist(markerErr) || string(installed) != "new" {
+				t.Fatalf("approved: err = %v, marker = %v, binary = %q", err, markerErr, installed)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrResyncRequired) || markerErr != nil || string(installed) != "old" {
+			t.Fatalf("not approved: err = %v, marker = %v, binary = %q", err, markerErr, installed)
+		}
+		if got, _ := os.ReadFile(events); !strings.HasSuffix(strings.TrimSpace(string(got)), "start:old") {
+			t.Fatalf("the original node was not started again: %q", got)
+		}
+	}
+}
+
 // The built or downloaded binary decides, whatever the release or source claimed.
 func TestCandidateBinaryOverridesTheExpectedKind(t *testing.T) {
 	cfg, binary, events := fixture(t)

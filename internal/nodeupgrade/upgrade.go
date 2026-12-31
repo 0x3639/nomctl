@@ -220,6 +220,16 @@ func installPreparedWithOptions(cfg config.Config, binary, tag string, targetKin
 		_ = snapshot.Discard()
 		return recoverOriginal(err)
 	}
+	// The node ran until now and may have written its first chain data since the
+	// check above.
+	if !needsResync {
+		_, hasChainData = validator.DetectDataDir(cfg.ZnnDir)
+		needsResync = validator.InstallNeedsResync(installedKind, targetKind, currentEngine, hasChainData)
+		if !validator.UpgradeAllowed(needsResync, opts.AllowResync, true) {
+			_ = snapshot.Discard()
+			return recoverOriginal(resyncRequiredError(installedKind, targetKind))
+		}
+	}
 
 	slog.Info("Copying existing chain data into " + snapshot.Path() + "...")
 	if err := snapshot.Capture(); err != nil {

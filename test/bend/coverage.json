@@ -319,6 +319,11 @@
           "file": "internal/execx/execx_test.go",
           "test": "TestRunGracefulInterruptsOnceAndWaits",
           "module": "main"
+        },
+        {
+          "file": "internal/execx/execx_test.go",
+          "test": "TestRunGracefulReportsCommandsThatNeverStarted",
+          "module": "main"
         }
       ],
       "go_packages": [
@@ -618,6 +623,11 @@
           "file": "internal/nodeconfig/rpc_test.go",
           "test": "TestLocalHTTPURLRejectsUnsafeFiles",
           "module": "main"
+        },
+        {
+          "file": "internal/nodeconfig/nodeconfig_test.go",
+          "test": "TestValidatePebbleNodeSettings",
+          "module": "main"
         }
       ],
       "go_packages": [
@@ -729,6 +739,16 @@
         {
           "file": "internal/nodeupgrade/release_test.go",
           "test": "TestDefaultReleaseOnlyForFreshServers",
+          "module": "main"
+        },
+        {
+          "file": "internal/nodeupgrade/release_test.go",
+          "test": "TestUninspectedSourceAnnouncesNoResync",
+          "module": "main"
+        },
+        {
+          "file": "internal/nodeupgrade/release_test.go",
+          "test": "TestChainDataWrittenBeforeTheStopStillForcesResync",
           "module": "main"
         }
       ],
@@ -1289,6 +1309,11 @@
           "file": "internal/update/update_test.go",
           "test": "TestLatestReleaseTagIgnoresLegacyReleases",
           "module": "main"
+        },
+        {
+          "file": "internal/update/update_test.go",
+          "test": "TestNewerReleaseAndUpdateLines",
+          "module": "main"
         }
       ],
       "go_packages": [
@@ -1483,6 +1508,11 @@
         {
           "file": "cmd/upgrade_node_test.go",
           "test": "TestDeploySourceChosen",
+          "module": "main"
+        },
+        {
+          "file": "cmd/rollback_test.go",
+          "test": "TestRollbackSkipsPreflight",
           "module": "main"
         }
       ],

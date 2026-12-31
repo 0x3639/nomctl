@@ -36,7 +36,7 @@ const (
 const RunUser = "nomctl"
 
 // UnitText renders the daemon's unit. The monitoring settings in effect at
-// setup time (service name, data and backup directories) are written into
+// setup time (service name, install, data and backup directories) are written into
 // the unit so the daemon watches the same node the operator configured,
 // exactly as the backup timer unit does. The daemon runs unprivileged with
 // no capabilities; per-process figures come from the probe.
@@ -72,12 +72,13 @@ Environment=NOMCTL_SKIP_PREFLIGHT=true
 Environment=NOMCTL_LOG_FILE=
 Environment="NOMCTL_SERVICE_NAME=%[3]s"
 Environment="NOMCTL_BINARY_NAME=%[4]s"
+Environment="NOMCTL_INSTALL_DIR=%[7]s"
 Environment="NOMCTL_ZNN_DIR=%[5]s"
 Environment="NOMCTL_BACKUP_DIR=%[6]s"
 
 [Install]
 WantedBy=multi-user.target
-`, RunUser, execPath, unitQuote(cfg.ServiceName), unitQuote(cfg.BinaryName), unitQuote(cfg.ZnnDir), unitQuote(cfg.BackupDir))
+`, RunUser, execPath, unitQuote(cfg.ServiceName), unitQuote(cfg.BinaryName), unitQuote(cfg.ZnnDir), unitQuote(cfg.BackupDir), unitQuote(cfg.InstallDir))
 }
 
 // ProbeText renders the probe oneshot. It runs as root because counting
