@@ -186,7 +186,7 @@ Releases come from [zenon-network/go-zenon](https://github.com/zenon-network/go-
 2. stops the node and creates the required restore point, with your old `znnd` and its synced chain data;
 3. wipes `nom`, `network`, `consensus`, `cache` and `log`, keeping `wallet/` and `config.json`;
 4. installs the release, starts the service and finishes the restore-point archive;
-5. watches the new sync for up to 90 seconds and reports [node health](/guide/health). The sync then continues in the background.
+5. watches the new sync for 90 seconds, or up to 3 minutes if it has not started advancing, and reports [node health](/guide/health). The sync then continues in the background.
 
 `--yes` alone does not approve the wipe. Without `--resync`, the command stops before touching the node.
 

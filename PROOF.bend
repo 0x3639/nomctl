@@ -557,6 +557,21 @@ def Laws.health_uncertain_does_not_pass():
 def Laws.health_unhealthy_does_not_pass():
   {==}
 
+def Laws.short_quiet_spell_is_not_a_stall():
+  {==}
+
+def Laws.long_wait_without_progress_is_a_stall(old):
+  match old:
+    case True{}: {==}
+    case False{}: {==}
+
+def Laws.no_progress_never_passes(waited, old):
+  match waited old:
+    case True{} True{}: {==}
+    case True{} False{}: {==}
+    case False{} True{}: {==}
+    case False{} False{}: {==}
+
 def Laws.health_progress_can_pass():
   {==}
 

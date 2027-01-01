@@ -1,6 +1,6 @@
 # Bend contracts for nomctl
 
-The root `LAWS.bend` contains 103 laws, with proofs in `PROOF.bend` and an
+The root `LAWS.bend` contains 106 laws, with proofs in `PROOF.bend` and an
 executable specification in `test/bend/model.bend`. The coverage inventory maps
 41 areas across the entire maintained repository to laws and executable checks:
 all Go packages, the separate schedule-proof experiment, website, deployment,
@@ -61,10 +61,11 @@ are explicit toolchain trust boundaries, not a fully hermetic supply chain.
    Bend's separate Lean-based kernel. Neither unsafe nor unfinished proofs pass.
 3. Evaluates fresh expected results with Bend and compares them with actual Go
    implementations. No Python or Go reimplementation supplies the oracle.
-4. Deliberately breaks eleven copies of the model, including lock ownership,
+4. Deliberately breaks twelve copies of the model, including lock ownership,
    verification, migration exclusion, retention, the forced resync,
-   release candidates as the default and rollback of a running node. Each must fail as a proof mismatch. Live
-   sources are untouched. Ten Go overlays break real decisions in the same
+   release candidates as the default, a quiet chain reported as stalled and
+   rollback of a running node. Each must fail as a proof mismatch. Live
+   sources are untouched. Eleven Go overlays break real decisions in the same
    way, such as retention, wallet preservation, the forced resync, the
    default release and the genesis limit of a rollback; the matching test must detect each one.
 5. Runs both Go modules with the race detector, including rsync migration
@@ -93,13 +94,15 @@ those images without recording the alternatives.
 | Service states | 10 | `service.State.Stopped`: all declared states |
 | Data scope | 16 | `backup.Folders` and actual `resync.Wipe` on eight synthetic directories |
 | Health outcomes | 7 | `health.Report.Passed`, including empty and unknown strings |
+| Stall evidence | 4 | `health.ShowsStall`: a 100-second and a 2-minute wait, each with a recent and an old frontier |
 | Alert validation | 384 | `alertproto.ValidAlert`: known/event/unknown names, state/severity combinations and six text-length boundaries |
 | Configuration | 24 | `nodeconfig.Effective`: absent/present settings, values and defaults |
 | Orchestrator sync scope | 7 | `orchestrator.IsSyncDir`: `events`/`queues` included; `config.json`, `tss`, `producer`, `unwrap-pool-votes`, other excluded |
 | Storage & engine switch policy | 140 | `validator.DataCompatible`, `DataOnlyAllowed`, `UpgradeNeedsResync`, `UpgradeAllowed` across LevelDB/Pebble/unknown and approval gates; `InstallNeedsResync` for every installed node, target node and storage engine, with and without chain data |
+| Saved data & default release | 36 | `validator.SavedDataAllowed` for every installed and saved node; `FinalRelease` for each kind of tag, prerelease flag and suffix; `DeploysRelease` for every combination of its inputs |
 | Rollback | 190 | `rollback.Target`: small heights and counts, including zero, genesis and more than the chain has; `rollback.Allowed`: every combination of its three gates |
 
-These 2,032 comparisons are bounded executable evidence. The alert adapter
+These 2,072 comparisons are bounded executable evidence. The alert adapter
 classifies actual names, states and lengths into the model's categories; it does
 not prove every alert rule or all possible strings. Naturals in the retention
 model are unbounded; tested Go values are small integers. Negative retention

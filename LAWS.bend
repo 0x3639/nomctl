@@ -325,6 +325,21 @@ law health_uncertain_does_not_pass:
 law health_unhealthy_does_not_pass:
   {M.passed(M.Unhealthy{}) == False{} : Bool}
 
+# A short quiet spell between momentums is inconclusive, never a stall.
+law short_quiet_spell_is_not_a_stall:
+  {M.shows_stall(False{}, False{}) == False{} : Bool}
+
+# A long wait without progress is a stall, whatever the frontier says.
+law long_wait_without_progress_is_a_stall:
+  for +old: Bool
+  {M.shows_stall(True{}, old) == True{} : Bool}
+
+# However long the wait, a chain that did not advance never passes.
+law no_progress_never_passes:
+  for +waited: Bool
+  for +old: Bool
+  {M.passed(M.without_progress(waited, old)) == False{} : Bool}
+
 # Healthy and syncing reports both acknowledge valid progress.
 law health_progress_can_pass:
   {(M.passed(M.Healthy{}) && M.passed(M.Syncing{})) == True{} : Bool}

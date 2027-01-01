@@ -14,6 +14,7 @@ import (
 	"github.com/0x3639/nomctl/internal/alertproto"
 	"github.com/0x3639/nomctl/internal/backup"
 	"github.com/0x3639/nomctl/internal/health"
+	"github.com/0x3639/nomctl/internal/metrics"
 	"github.com/0x3639/nomctl/internal/nodeconfig"
 	"github.com/0x3639/nomctl/internal/orchestrator"
 	"github.com/0x3639/nomctl/internal/resync"
@@ -132,6 +133,15 @@ func TestBendHealthOutcomes(t *testing.T) {
 	outcomes := []string{"healthy", "syncing", "stalled", "unknown", "failed", "", "unexpected"}
 	for _, v := range vectors(t, "health", 1, len(outcomes)) {
 		compare(t, v, bit((health.Report{Outcome: outcomes[v.Args[0]]}).Passed()))
+	}
+}
+
+func TestBendStallEvidence(t *testing.T) {
+	t.Parallel()
+	// Around the limit, so a shorter one is caught: mainnet gaps reach 100s.
+	waits := []time.Duration{100 * time.Second, metrics.StalledAfter}
+	for _, v := range vectors(t, "stall", 2, 4) {
+		compare(t, v, bit(health.ShowsStall(waits[v.Args[0]], v.Args[1] == 1)))
 	}
 }
 

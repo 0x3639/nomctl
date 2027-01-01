@@ -131,6 +131,8 @@ def vector_inputs():
             add("paths", [i, j], f"M.{method}(M.{path}{{}})", True)
     for i, outcome in enumerate(["Healthy", "Syncing", "Stalled", "Uncertain", "Unhealthy", "Uncertain", "Uncertain"]):
         add("health", [i], f"M.passed(M.{outcome}{{}})", True)
+    for waited, old in itertools.product([0, 1], [0, 1]):
+        add("stall", [waited, old], f"M.shows_stall({bool(waited)}{{}}, {bool(old)}{{}})", True)
     for i, kind in enumerate(["Rule", "Event", "Event", "Unrecognized"]):
         for j, state in enumerate(["Firing", "Recovered", "Info", "InvalidState"]):
             for k, severity in enumerate(["Critical", "Warning", "Informational", "InvalidSeverity"]):
@@ -211,6 +213,7 @@ def model_mutations(work):
         ("engine-switch", "case True{}: restore_point_ready && resync_approved", "case True{}: restore_point_ready", "engine_switch_requires_resync_approval"),
         ("forced-resync", "case _ Current{}: True{}", "case _ Current{}: False{}", "current_install_forces_resync"),
         ("candidate-default", "case Current{} False{} False{}: True{}", "case Current{} False{} _: True{}", "release_candidate_is_never_final"),
+        ("quiet-chain", "case False{} False{}: False{}\n    case _ _: True{}", "case _ _: True{}", "short_quiet_spell_is_not_a_stall"),
         ("rollback-running", "supported && (stopped && planned)", "supported && (True{} && planned)", "rollback_requires_stopped"),
     ]
     source = (ROOT / "test/bend/model.bend").read_text()
@@ -262,6 +265,7 @@ def implementation_mutations(work, vector_env):
         ("forced_resync", "internal/validator/validator.go", "if (installed == KindGoZenon) != (target == KindGoZenon) {", "if false {", "TestBendStoragePolicy"),
         ("saved_data", "internal/validator/validator.go", "(installed == KindGoZenon) == (saved == KindGoZenon)", "true", "TestBendStoragePolicy"),
         ("candidate_default", "internal/validator/validator.go", '&& !prerelease && !strings.Contains(tag, "-")', "&& !prerelease", "TestBendDefaultRelease"),
+        ("quiet_chain", "internal/health/health.go", "return oldFrontier || observed >= metrics.StalledAfter", "return true", "TestBendStallEvidence"),
         ("rollback_genesis", "internal/rollback/rollback.go", "momentums >= frontier", "momentums > frontier", "TestBendRollback"),
     ]
     for name, source_path, old, new, test in faults:
