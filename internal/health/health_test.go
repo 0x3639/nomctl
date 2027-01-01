@@ -39,7 +39,7 @@ func TestEvaluate(t *testing.T) {
 			o.Sample.Node.FrontierKnown = false
 		}},
 		{"short quiet spell", "unknown", quiet(25 * time.Second)},
-		{"quiet just under the limit", "unknown", quiet(metrics.StalledAfter - time.Second)},
+		{"quiet just under the limit", "unknown", quiet(metrics.StalledAfter - 400*time.Millisecond)},
 		{"stalled", "stalled", quiet(metrics.StalledAfter)},
 		{"quiet with an old frontier", "stalled", func(o *doctor.NodeObservation) {
 			quiet(25 * time.Second)(o)

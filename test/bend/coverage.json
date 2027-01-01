@@ -420,6 +420,11 @@
           "file": "internal/health/health_test.go",
           "test": "TestProblemsWhileWatchingLonger",
           "module": "main"
+        },
+        {
+          "file": "internal/health/health_test.go",
+          "test": "TestFailureDoesNotRepeatItself",
+          "module": "main"
         }
       ],
       "go_packages": [

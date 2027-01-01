@@ -221,11 +221,12 @@ func Evaluate(samples []doctor.NodeObservation, expected string) (string, []stri
 	}
 	progress := n.CurrentHeight > first.Sample.Node.CurrentHeight || n.FrontierKnown && first.Sample.Node.FrontierKnown && n.FrontierHeight > first.Sample.Node.FrontierHeight
 	if !progress {
-		observed := last.Sample.Taken.Sub(first.Sample.Taken).Round(time.Second)
+		observed := last.Sample.Taken.Sub(first.Sample.Taken)
+		shown := observed.Truncate(time.Second)
 		if !ShowsStall(observed, n.State == node.Done && (n.Stalled || n.FrontierAge > metrics.StalledAfter)) {
-			return unknown(fmt.Sprintf("no new momentum in the %s observed, which is normal when Pillars miss slots; this is too short to show a stall", observed))
+			return unknown(fmt.Sprintf("no new momentum in the %s observed, which is normal when Pillars miss slots; this is too short to show a stall", shown))
 		}
-		return "stalled", []string{fmt.Sprintf("no chain progress in the %s observed; inspect logs and recheck", observed)}
+		return "stalled", []string{fmt.Sprintf("no chain progress in the %s observed; inspect logs and recheck", shown)}
 	}
 	if n.State == node.Syncing {
 		return "syncing", []string{"RPC responds, peers are connected, and chain height is advancing; catching up continues"}
