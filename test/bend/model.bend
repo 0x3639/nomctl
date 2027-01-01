@@ -146,6 +146,21 @@ def passed(o: Outcome) -> Bool:
     case Syncing{}: True{}
     case _: False{}
 
+# Whether an unchanged chain height proves a stall: only after a long enough
+# wait, or when a synced node's newest momentum is already old.
+def shows_stall(waited: Bool, old_frontier: Bool) -> Bool:
+  match waited old_frontier:
+    case False{} False{}: False{}
+    case _ _: True{}
+
+def quiet_outcome(stall: Bool) -> Outcome:
+  match stall:
+    case True{}: Stalled{}
+    case False{}: Uncertain{}
+
+def without_progress(waited: Bool, old_frontier: Bool) -> Outcome:
+  quiet_outcome(shows_stall(waited, old_frontier))
+
 def progress(stable: Bool, reachable: Bool, identified: Bool, increasing: Bool) -> Bool:
   stable && (reachable && (identified && increasing))
 

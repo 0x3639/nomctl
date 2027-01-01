@@ -365,8 +365,11 @@
       "paths": [
         "internal/health/**"
       ],
-      "contract": "Success requires stable process identity and chain progress; unknown, failed, stalled and canceled checks cannot pass.",
+      "contract": "Success requires stable process identity and chain progress; unknown, failed, stalled and canceled checks cannot pass. A short quiet spell is inconclusive and watched longer, never reported as a stall.",
       "laws": [
+        "short_quiet_spell_is_not_a_stall",
+        "long_wait_without_progress_is_a_stall",
+        "no_progress_never_passes",
         "health_progress_can_pass",
         "health_stalled_does_not_pass",
         "health_uncertain_does_not_pass",
@@ -391,6 +394,31 @@
         {
           "file": "internal/health/health_test.go",
           "test": "TestIntermediateHeightDecreaseFails",
+          "module": "main"
+        },
+        {
+          "file": "internal/health/health_test.go",
+          "test": "TestQuietChainIsNotAStall",
+          "module": "main"
+        },
+        {
+          "file": "internal/health/health_test.go",
+          "test": "TestStallIsReportedWithinMaxWindow",
+          "module": "main"
+        },
+        {
+          "file": "internal/health/health_test.go",
+          "test": "TestExplicitWindowIsNeverExtended",
+          "module": "main"
+        },
+        {
+          "file": "internal/health/health_test.go",
+          "test": "TestConclusiveResultsFinishOnTime",
+          "module": "main"
+        },
+        {
+          "file": "internal/health/health_test.go",
+          "test": "TestProblemsWhileWatchingLonger",
           "module": "main"
         }
       ],
@@ -1804,6 +1832,9 @@
         "health_stalled_does_not_pass",
         "health_uncertain_does_not_pass",
         "health_unhealthy_does_not_pass",
+        "short_quiet_spell_is_not_a_stall",
+        "long_wait_without_progress_is_a_stall",
+        "no_progress_never_passes",
         "health_progress_can_pass",
         "configured_value_wins",
         "absent_value_uses_default",
@@ -1864,6 +1895,11 @@
         {
           "file": "test/bend/contract_test.go",
           "test": "TestBendHealthOutcomes",
+          "module": "main"
+        },
+        {
+          "file": "test/bend/contract_test.go",
+          "test": "TestBendStallEvidence",
           "module": "main"
         },
         {

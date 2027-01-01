@@ -33,14 +33,18 @@ func init() {
 		if err != nil {
 			return err
 		}
-		r, err := health.Check(ctx, cfg, before, expected, window)
+		check := health.Check
+		if cmd.Flags().Changed("wait") {
+			check = health.CheckWithin
+		}
+		r, err := check(ctx, cfg, before, expected, window)
 		if jsonOutput {
 			return errors.Join(err, json.NewEncoder(cmd.OutOrStdout()).Encode(r))
 		}
 		health.Write(cmd.OutOrStdout(), r)
 		return err
 	}}
-	c.Flags().DurationVar(&window, "wait", health.DefaultWindow, "observation window, 1s to 5m")
+	c.Flags().DurationVar(&window, "wait", health.DefaultWindow, "observe for exactly this long, 1s to 5m; if not set, an inconclusive check continues for up to 3m")
 	c.Flags().BoolVar(&jsonOutput, "json", false, "print structured before/after evidence")
 	rootCmd.AddCommand(c)
 }

@@ -23,7 +23,8 @@ import (
 )
 
 // ResyncHealthWindow gives a freshly wiped node starting from genesis extra
-// time to discover seeders, connect peers, and begin syncing.
+// time to discover seeders, connect peers, and begin syncing. An inconclusive
+// check continues for up to health.MaxWindow.
 const ResyncHealthWindow = 90 * time.Second
 
 // Sentinel errors returned before any destructive mutation occurs.
@@ -298,7 +299,7 @@ func installPreparedWithOptions(cfg config.Config, binary, tag string, targetKin
 	window := health.DefaultWindow
 	if needsResync {
 		window = ResyncHealthWindow
-		slog.Info(fmt.Sprintf("Observing fresh genesis sync for up to %s; full resync continues in the background...", window))
+		slog.Info(fmt.Sprintf("Observing fresh genesis sync for at least %s; full resync continues in the background...", window))
 	}
 	report, err := checkHealth(context.Background(), cfg, before, expected, window)
 	health.Write(os.Stderr, report)
